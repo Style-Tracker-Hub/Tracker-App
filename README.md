@@ -15,19 +15,16 @@ Security limits what each user can read.
 
 | File | What it does |
 |---|---|
-| `index.html` | the page: sign-in, password change, the tabs |
+| `index.html` | the old tracker's page, as it was: sign-in, password change, the tabs (plus a Season picker and an Admin Settings tab) |
 | `config.js` | project URL and publishable key (public by design) |
-| `style.css` | the look of the old Apps Script tracker |
-| `app.css` | small additions for the new screens |
+| `style.css` | the old Apps Script tracker's CSS, unchanged |
+| `app.css` | only the Season picker and the Settings tab |
 | `logo.png` | the official Ideas logo from the old tracker |
-| `js/core.js` | connection, lists, tables, Excel download, remarks, comments, bell |
-| `js/main.js` | start-up, sign-in, password change, idle sign-out, live updates |
-| `js/styles.js` | Styles tab: list, KPI tiles, add / edit, projects, bulk import |
-| `js/payments.js` | Payments tab: entry, merchandiser, QC, DN No, bulk upload |
-| `js/approvals.js` | Approvals tab: decide, withdraw, history |
-| `js/messages.js` | Messages tab: Admin conversations, announcements, groups |
-| `js/admin.js` | Users, Settings and Activity Log (Admin side) |
-| `vendor/` | supabase-js 2.120.1 and SheetJS 0.18.5 (Excel export), kept locally |
+| `js/core.js` | connection to Supabase, shared lists and small helpers |
+| `js/tracker.js` | the old tracker's own screen code, unchanged except that its server calls go to `bridge.js` |
+| `js/bridge.js` | answers each old server call (`getBootstrap`, `updateStyle`, `savePayment`, ...) from Supabase, in the old shapes |
+| `js/settings.js` | Admin Settings tab: seasons, process steps, approval rules, factories |
+| `vendor/` | supabase-js 2.120.1, kept locally (the old tracker builds its own Excel files) |
 
 ## Not in yet
 
