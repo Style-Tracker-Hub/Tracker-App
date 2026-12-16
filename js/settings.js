@@ -13,7 +13,7 @@ var Settings = {
   async show(box) {
     clear(box);
     try { await loadLists(); } catch (e) { toast(errText(e), true); }
-    add(box, h('div', { class: 'setgrid' }, this.seasons(), this.steps(), this.rules(), this.factories(), this.info()));
+    add(box, h('div', { class: 'setgrid' }, this.seasons(), this.steps(), this.rules(), this.factories(), this.backup(), this.info()));
   },
   seasonChanged() {},
   refresh() { this.show($('t-settings')); },
@@ -94,6 +94,22 @@ var Settings = {
       h('div', { class: 'inline' }, name, h('button', { class: 'btn small', type: 'button', text: 'Add factory', onclick: async function () {
         try { await rpc('factory_add', { p_name: name.value }); toast('Factory added.'); self.refresh(); } catch (e) { toast(errText(e), true); }
       } })), list));
+  },
+
+  // Supabase: data backup to Google Drive (every night at 12 AM, or now)
+  backup() {
+    var out = h('div', { class: 'muted' });
+    var btn = h('button', { class: 'btn small', type: 'button', text: 'Backup now', onclick: async function () {
+      btn.disabled = true; btn.textContent = 'Backing up…'; clear(out); out.textContent = 'This takes up to a minute.';
+      try {
+        var r = await callFunction('drive-backup', { action: 'run' }, true);
+        clear(out); add(out, [h('span', { text: 'Backup saved in Google Drive. ' }), h('a', { href: r.url, target: '_blank', rel: 'noopener', text: 'Open the backup' })]);
+        toast('Backup saved in Google Drive');
+      } catch (e) { out.textContent = ''; toast(errText(e), true); }
+      btn.disabled = false; btn.textContent = 'Backup now';
+    } });
+    return this.card('Backup to Google Drive', 'Every night at 12 AM (Pakistan time) all data is saved as a Google Sheet in the "Style Tracker Backups" folder of the Salt Ideas Google Drive. Backups older than 30 days are removed. If a backup fails, an email goes to that account.',
+      h('div', null, h('div', { class: 'actions' }, btn), out));
   },
 
   info() {
