@@ -1,0 +1,46 @@
+/* Additions to the old app's look (style.css is taken from the Apps Script version) */
+.hint { font-size: 12px; color: var(--muted); margin-top: 12px; text-align: center; }
+.seasonpick { display: flex; align-items: center; gap: 8px; margin: 0; }
+.seasonpick select { width: auto; padding: 6px 8px; }
+.tab { animation: fadeUp .25s ease-out; }
+.pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin: 8px 0; font-size: 12px; color: var(--muted); }
+.reasonbox textarea { min-height: 54px; }
+.lines td input, .lines td select { min-width: 110px; }
+.pend { display: inline-block; margin-left: 6px; padding: 1px 5px; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--warn); color: var(--warn); font-weight: 600; }
+.cmt { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 10px; }
+.cmt .item { font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--line); white-space: pre-wrap; }
+.cmt .item .m { color: var(--muted); font-size: 11.5px; }
+.paste { width: 100%; min-height: 160px; font-family: Consolas, monospace; font-size: 12px; }
+.errs { color: var(--bad); font-size: 12px; white-space: normal; }
+.setgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+.setgrid .psec { margin-top: 0; }
+.inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.inline > * { flex: 1; min-width: 120px; }
+.inline .btn { flex: 0 0 auto; }
+td .btn.small { padding: 4px 8px; }
+.ro-field { padding: 9px 11px; border: 1px solid #ececec; background: #fafafa; min-height: 38px; }
+.muted { color: var(--muted); }
+.req-lines { max-height: 300px; overflow: auto; margin-top: 8px; }
+.bub .bt .mention { font-weight: 600; }
+.convnew { display: flex; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.convnew select { flex: 1; min-width: 140px; padding: 6px 8px; }
+@media (max-width: 760px) { .msgwrap { grid-template-columns: 1fr; } .seasonpick { order: 5; } }
+.convlist { flex: 1; overflow-y: auto; max-height: 70vh; }
+.mc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mc-head .muted { font-size: 11.5px; }
+.mc-pins:empty, .seen:empty { display: none; }
+.mc-pins { padding: 8px 16px; font-size: 12.5px; }
+.mth.closed { opacity: .6; }
+.seen { padding: 0 12px 8px; }
+.reqcard .rq-head { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.reqcard .m { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.reqcard .rq-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+.reqcard .rq-foot .actions { margin: 0; }
+table.mini { margin: 6px 0; font-size: 12.5px; }
+table.mini td, table.mini th { padding: 4px 8px; }
+input.small { width: 80px; }
+.history .item { font-size: 12.5px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.history .item .m { color: var(--muted); font-size: 11.5px; }
+.setgrid { grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); }
+.setgrid .card { height: auto; overflow-x: auto; }
+.setgrid select { min-width: 190px; }

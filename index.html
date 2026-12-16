@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Style Tracker</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="loginView" class="center hidden">
+    <form class="card login" id="loginForm" autocomplete="on">
+      <img class="loginlogo" src="logo.png" alt="Ideas">
+      <h1>Style Tracker</h1>
+      <p>Western Apparel</p>
+      <label for="lgUser">Username</label>
+      <input type="text" id="lgUser" autocomplete="username" required>
+      <label for="lgPass">Password</label>
+      <input type="password" id="lgPass" autocomplete="current-password" required>
+      <button class="btn full" id="lgBtn" type="submit">Sign in</button>
+      <div class="error" id="lgErr"></div>
+      <p class="hint">Forgot your password or locked out? Ask the Admin to reset it.</p>
+    </form>
+  </div>
+
+  <div id="pwdView" class="center hidden">
+    <form class="card login" id="pwdForm">
+      <h1>Change password</h1>
+      <p id="pwdWhy">Please choose your own password before you start.</p>
+      <label for="pwCur">Current (temporary) password</label>
+      <input type="password" id="pwCur" autocomplete="current-password" required>
+      <label for="pwNew">New password</label>
+      <input type="password" id="pwNew" autocomplete="new-password" required>
+      <label for="pwNew2">New password again</label>
+      <input type="password" id="pwNew2" autocomplete="new-password" required>
+      <p class="hint">At least 8 characters, with letters and numbers, not containing your username.</p>
+      <button class="btn full" type="submit">Save password</button>
+      <button class="btn secondary full" type="button" id="pwdCancel">Cancel</button>
+      <div class="error" id="pwErr"></div>
+    </form>
+  </div>
+
+  <div id="appView" class="hidden">
+    <header>
+      <div class="brand"><img class="brandlogo" src="logo.png" alt="Ideas"><span class="brandsep"></span>
+        <div class="title">Style Tracker<small>Western Apparel</small></div></div>
+      <label class="seasonpick">Season <select id="seasonSel"></select></label>
+      <div class="who" id="who"></div>
+      <button class="bell" id="btnBell" type="button" title="Notifications" aria-label="Notifications">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        <span class="bcount hidden" id="bellCount"></span></button>
+      <button class="btn" id="btnPwd" type="button">Change password</button>
+      <button class="btn" id="btnLogout" type="button">Sign out</button>
+    </header>
+    <nav id="tabs">
+      <button data-tab="styles" type="button">Styles</button>
+      <button data-tab="payments" type="button">Payments</button>
+      <button data-tab="approvals" type="button">Approvals <span class="badge hidden" id="apprBadge"></span></button>
+      <button data-tab="messages" type="button">Messages <span class="badge hidden" id="msgBadge"></span></button>
+      <button data-tab="users" type="button">Users</button>
+      <button data-tab="settings" type="button">Settings</button>
+      <button data-tab="logs" type="button">Activity Log</button>
+    </nav>
+    <main>
+      <div id="t-styles" class="tab hidden"></div>
+      <div id="t-payments" class="tab hidden"></div>
+      <div id="t-approvals" class="tab hidden"></div>
+      <div id="t-messages" class="tab hidden"></div>
+      <div id="t-users" class="tab hidden"></div>
+      <div id="t-settings" class="tab hidden"></div>
+      <div id="t-logs" class="tab hidden"></div>
+    </main>
+  </div>
+
+  <div id="notifPanel" class="hidden">
+    <div class="np-head"><b>Notifications</b><button type="button" id="npAll">Mark all read</button><button type="button" id="npClose">Close</button></div>
+    <div class="np-list" id="npList"></div>
+  </div>
+  <div id="toast" class="hidden"></div>
+  <div id="bootMsg" class="loading">Loading…</div>
+
+  <script src="vendor/supabase.js"></script>
+  <script src="vendor/xlsx.mini.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/styles.js"></script>
+  <script src="js/payments.js"></script>
+  <script src="js/approvals.js"></script>
+  <script src="js/messages.js"></script>
+  <script src="js/admin.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
