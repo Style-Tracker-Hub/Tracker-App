@@ -71,18 +71,16 @@ var Bridge = (function () {
   function stripLine(l) { return String(l).replace(/^\d{2}-[A-Za-z]{3}-\d{4} \([^)]*\):\s*/, ''); }
   function me() { return App.me; }
   async function lists(force) {   // the lists change rarely: read them again only when older than 20 seconds
-    if (!force && C.listsAt && Date.now() - C.listsAt < 20000) return;
+    if (!force && C.listsAt && Date.now() - C.listsAt < 300000) return;   // every change made here clears this (see call)
     await loadLists(); C.listsAt = Date.now();
   }
   function adm() { return !!(App.me && App.me.is_admin); }
   function rpcs(fn, args) { return rpc(fn, args).catch(function (e) { throw new Error(errText(e)); }); }
   async function chunked(ids, build) {   // .in() with many ids, a few hundred at a time
-    var out = [];
-    for (var i = 0; i < ids.length; i += 300) {
-      var part = ids.slice(i, i + 300);
-      out = out.concat(await selectAll(function () { return build(part); }));
-    }
-    return out;
+    var parts = [];
+    for (var i = 0; i < ids.length; i += 300) parts.push(ids.slice(i, i + 300));
+    var got = await Promise.all(parts.map(function (part) { return selectAll(function () { return build(part); }); }));
+    return [].concat.apply([], got);
   }
 
   // ---------- season ----------
@@ -193,20 +191,18 @@ var Bridge = (function () {
     if (adm()) { o.kpi = s(k.kpi); o.due = k.due_days == null ? '' : k.due_days; }
     return o;
   }
-  async function loadStyles(ids) {   // ids: only these styles (after a save), else the whole season
-    var styles = ids
-      ? await chunked(ids, function (part) { return sb.from('styles').select('*').in('id', part).order('id'); })
-      : await selectAll(function () { return sb.from('styles').select('*').eq('season_id', App.season).is('deleted_at', null).order('id'); });
-    styles = styles.filter(function (x) { return !x.deleted_at; });
-    var sids = styles.map(function (x) { return x.id; });
-    var rem = ids
-      ? await chunked(sids, function (part) { return sb.from('style_remarks').select('id,style_id,text,written_at,written_by').in('style_id', part).is('deleted_at', null).order('written_at').order('id'); })
-      : await selectAll(function () { return sb.from('style_remarks').select('id,style_id,text,written_at,written_by,styles!inner(season_id)').eq('styles.season_id', App.season).is('deleted_at', null).order('written_at').order('id'); });
-    var reqs = await selectAll(function () { return sb.from('change_requests').select('id,style_id').eq('season_id', App.season).not('style_id', 'is', null).in('status', ['pending_head', 'pending_admin']); });
+  async function loadStyles(ids, first) {   // ids: only these styles (after a save), else the whole season; first: wait for it too
+    var all = await Promise.all([   // all four reads at the same time
+      ids ? chunked(ids, function (part) { return sb.from('styles').select('*').in('id', part).order('id'); })
+        : selectAll(function () { return sb.from('styles').select('*').eq('season_id', App.season).is('deleted_at', null).order('id'); }),
+      ids ? chunked(ids, function (part) { return sb.from('style_remarks').select('id,style_id,text,written_at,written_by').in('style_id', part).is('deleted_at', null).order('written_at').order('id'); })
+        : selectAll(function () { return sb.from('style_remarks').select('id,style_id,text,written_at,written_by,styles!inner(season_id)').eq('styles.season_id', App.season).is('deleted_at', null).order('written_at').order('id'); }),
+      selectAll(function () { return sb.from('change_requests').select('id,style_id').eq('season_id', App.season).not('style_id', 'is', null).in('status', ['pending_head', 'pending_admin']); }),
+      adm() ? rpcs('styles_kpi', { p_season_id: App.season }) : null, first || (C.projects ? null : loadProjects())]);
+    var styles = all[0].filter(function (x) { return !x.deleted_at; }), rem = all[1], reqs = all[2];
     if (adm()) {
-      var kp = await rpcs('styles_kpi', { p_season_id: App.season });
       if (!ids) C.kpi = {};
-      (kp || []).forEach(function (x) { C.kpi[x.style_id] = x; });
+      (all[3] || []).forEach(function (x) { C.kpi[x.style_id] = x; });
     }
     var byStyle = {}; rem.forEach(function (r) { (byStyle[r.style_id] = byStyle[r.style_id] || []).push(r); });
     var pend = {}; reqs.forEach(function (r) { pend[r.style_id] = true; });
@@ -355,8 +351,8 @@ var Bridge = (function () {
 
   // ---------- projects ----------
   async function projectsOut() {
-    var list = await loadProjects();
-    var reqs = await selectAll(function () { return sb.from('change_requests').select('id,kind,project_id,requested_by,reason,changes,status').eq('season_id', App.season).not('project_id', 'is', null).in('status', ['pending_head', 'pending_admin']); });
+    var r = await Promise.all([loadProjects(), selectAll(function () { return sb.from('change_requests').select('id,kind,project_id,requested_by,reason,changes,status').eq('season_id', App.season).not('project_id', 'is', null).in('status', ['pending_head', 'pending_admin']); })]);
+    var list = r[0], reqs = r[1];
     return list.filter(function (p) { return !p.removed_at; }).map(function (p) {
       return {
         id: p.id, number: p.project_number, team: teamName(p.team_id), status: words(p.status), createdBy: nameOf(p.created_by), createdOn: kDate(p.created_at),
@@ -398,8 +394,9 @@ var Bridge = (function () {
     };
   }
   async function listRequests() {
-    var open = await selectAll(function () { return sb.from('change_requests').select('*').in('status', ['pending_head', 'pending_admin']).order('requested_at', { ascending: false }); });
-    var done = chk(await sb.from('change_requests').select('*').not('status', 'in', '(pending_head,pending_admin)').order('requested_at', { ascending: false }).limit(500));
+    var r = await Promise.all([selectAll(function () { return sb.from('change_requests').select('*').in('status', ['pending_head', 'pending_admin']).order('requested_at', { ascending: false }); }),
+      sb.from('change_requests').select('*').not('status', 'in', '(pending_head,pending_admin)').order('requested_at', { ascending: false }).limit(500)]);
+    var open = r[0], done = chk(r[1]);
     return open.concat(done).map(reqOut);
   }
   async function pendingForMe() {
@@ -456,10 +453,12 @@ var Bridge = (function () {
     if (side === 'off') fail('You do not have the Payments tab.');
     var rows = await selectAll(function () { return sb.from('payments').select('*').eq('season_id', App.season).is('deleted_at', null).order('id'); });
     var ids = rows.map(function (p) { return p.id; });
-    var cqs = side === 'qc' ? [] : await chunked(ids, function (part) { return sb.from('payment_cheques').select('*').in('payment_id', part); });
-    var skus = await chunked(ids, function (part) { return sb.from('payment_skus').select('*').in('payment_id', part).order('payment_id').order('line_no'); });
-    var rem = await chunked(ids, function (part) { return sb.from('payment_remarks').select('id,payment_id,text,written_at,written_by').in('payment_id', part).is('deleted_at', null).order('written_at').order('id'); });
-    var reqs = await selectAll(function () { return sb.from('change_requests').select('id,payment_id').eq('season_id', App.season).not('payment_id', 'is', null).in('status', ['pending_head', 'pending_admin']); });
+    var all = await Promise.all([   // the four reads at the same time
+      side === 'qc' ? [] : chunked(ids, function (part) { return sb.from('payment_cheques').select('*').in('payment_id', part); }),
+      chunked(ids, function (part) { return sb.from('payment_skus').select('*').in('payment_id', part).order('payment_id').order('line_no'); }),
+      chunked(ids, function (part) { return sb.from('payment_remarks').select('id,payment_id,text,written_at,written_by').in('payment_id', part).is('deleted_at', null).order('written_at').order('id'); }),
+      selectAll(function () { return sb.from('change_requests').select('id,payment_id').eq('season_id', App.season).not('payment_id', 'is', null).in('status', ['pending_head', 'pending_admin']); })]);
+    var cqs = all[0], skus = all[1], rem = all[2], reqs = all[3];
     var by = function (list, k) { var o = {}; list.forEach(function (x) { (o[x[k]] = o[x[k]] || []).push(x); }); return o; };
     var cq = {}; cqs.forEach(function (x) { cq[x.payment_id] = x; });
     var sk = by(skus, 'payment_id'), rm = by(rem, 'payment_id'), pend = {};
@@ -709,12 +708,11 @@ var Bridge = (function () {
   }
 
   async function getLogs(n) {
-    var want = Math.min(+n || 2000, 5000), rows = [];
-    for (var from = 0; from < want; from += 1000) {   // the server gives at most 1,000 rows a time
-      var part = chk(await sb.from('activity_log').select('*').order('at', { ascending: false }).order('id', { ascending: false }).range(from, Math.min(from + 999, want - 1)));
-      rows = rows.concat(part);
-      if (part.length < 1000) break;
+    var want = Math.min(+n || 2000, 5000), pages = [];
+    for (var from = 0; from < want; from += 1000) {   // the server gives at most 1,000 rows a time: ask for all pages at once
+      pages.push(sb.from('activity_log').select('*').order('at', { ascending: false }).order('id', { ascending: false }).range(from, Math.min(from + 999, want - 1)));
     }
+    var rows = [].concat.apply([], (await Promise.all(pages)).map(chk));
     if (!C.projects) await loadProjects().catch(function () {});
     var out = [];
     rows.forEach(function (l) {
@@ -769,18 +767,19 @@ var Bridge = (function () {
 
     getBootstrap: async function () {
       await session();
-      await lists();
-      if (!C.meAt || Date.now() - C.meAt > 20000) await refreshMe();
+      await Promise.all([lists(), !C.meAt || Date.now() - C.meAt > 20000 ? refreshMe() : null]);
       if (App.me.must_change_password) fail('PASSWORD_CHANGE_REQUIRED');
       if (!App.season) pickSeason();
       showSeason();
       var m = me(), a = adm();
       var stylesOn = a || m.styles_access !== 'off';
-      await loadProjects();
-      var rows = stylesOn ? await loadStyles(null) : [];
-      if (C.aiReady == null && m.ai_enabled !== false) {
-        try { C.aiReady = !!(await callFunction('ai-helper', { action: 'status' }, true)).ready; } catch (e) { C.aiReady = false; }
-      }
+      var pp = projectsOut();   // the rows need the projects: loadStyles waits for them
+      var par = await Promise.all([   // these reads at the same time
+        stylesOn ? loadStyles(null, pp) : [], pp, pendingForMe(),
+        C.aiReady == null && m.ai_enabled !== false
+          ? callFunction('ai-helper', { action: 'status' }, true).then(function (x) { C.aiReady = !!x.ready; }, function () { C.aiReady = false; }) : null]);
+      var rows = par[0];
+      if (!C.prefetched) { C.prefetched = true; setTimeout(prefetch, 1500); }
       var steps = App.lists.steps.filter(function (x) { return x.active; }).map(function (x) { return x.name; });
       var pick = function (k) { return uniqSorted(rows.map(function (r) { return r[k]; })); };
       return {
@@ -789,7 +788,7 @@ var Bridge = (function () {
         approvalRules: approvalRules(),
         options: { merch: myMerchNames(), gender: pick('gender'), origin: pick('origin'), category: pick('category'), subcat: pick('subcat'),
           theme: pick('theme'), launch: MONTHS.slice(), fabric: pick('fabric') },
-        merchTeams: merchTeams(), projects: (await projectsOut()), pendingForMe: await pendingForMe(),
+        merchTeams: merchTeams(), projects: par[1], pendingForMe: par[2],
         rules: { minReason: +(App.lists.settings.reason_min_length || 10), minPassword: 8 },
         helper: m.ai_enabled !== false && !!C.aiReady, asOf: kDateTime(Date.now())
       };
@@ -991,8 +990,7 @@ var Bridge = (function () {
 
     listUsers: async function () {
       await session();
-      await lists(true);
-      var list = await profiles();
+      var list = (await Promise.all([profiles(), lists()]))[0];
       return list.map(function (p) {
         return publicUser(p, C.handles.filter(function (x) { return x.user_id === p.id; }).map(function (x) { return x.handles_user_id; }));
       });
@@ -1051,15 +1049,56 @@ var Bridge = (function () {
     }
   };
 
+  // ---------- quick tabs ----------
+  // A tab's list is kept for this page: opening the tab again shows it at once, then reads it again in the
+  // background and, when something changed, shows the new copy (onFresh). Any change made here drops the kept lists.
+  var CACHED = { getPayments: 1, listRequests: 1, getMessageThreads: 1, listUsers: 1, getLogs: 1, getAiActivity: 1, getProjects: 1 };
+  var PURE = { getBootstrap: 1, getStyleHistory: 1, getPaymentHistory: 1, getNotifications: 1, getComments: 1, getBulkBatch: 1,
+    previewBulk: 1, previewPayBulk: 1, previewUserRename: 1, getUnlinkedNames: 1, exportData: 1, askHelper: 1 };   // reads that change nothing
+  var RC = {}, RCgen = 0;
+  function prefetch() {   // after start-up, read the other tabs quietly so the first switch is quick too
+    var m = me(); if (!m) return;
+    var run = function (fn, args) { return cachedCall(fn, args, function () { return F[fn].apply(null, args); }).catch(function () {}); };
+    var side = paySide();
+    (side && side !== 'off' ? run('getPayments', []) : Promise.resolve())
+      .then(function () { return m.role !== 'qc' ? run('listRequests', []) : null; })
+      .then(function () { return run('getMessageThreads', []); })
+      .then(function () { return adm() ? run('listUsers', []) : null; })
+      .then(function () { return adm() ? run('getLogs', [2000]) : null; });
+  }
+  function dropCache() { RC = {}; RCgen++; C.listsAt = 0; }
+  function cachedCall(fn, args, run) {
+    var key = fn + JSON.stringify(args), c = RC[key], gen = RCgen;
+    var keep = function (d) { if (gen === RCgen) RC[key] = { json: JSON.stringify(d), at: Date.now(), season: App.season }; };
+    if (c && c.season === App.season) {
+      if (!c.busy && Date.now() - c.at > 2000) {
+        c.busy = true;
+        run().then(function (d) {
+          if (gen !== RCgen) return;
+          var changed = JSON.stringify(d) !== c.json;
+          keep(d);
+          if (changed && API.onFresh) API.onFresh(fn);
+        }, function () { c.busy = false; });
+      }
+      return Promise.resolve(JSON.parse(c.json));
+    }
+    return run().then(function (d) { keep(d); return d; });
+  }
+
   var API = {
     start: start,
     seasonCode: seasonCode,
     seasonTag: function () { return seasonCode().replace('-', ''); },
     onSignedOut: null,
+    onFresh: null,
     call: function (fn, args) {
       if (!F[fn]) return Promise.reject(new Error('Unknown call: ' + fn));
-      return Promise.resolve().then(function () { return F[fn].apply(null, args || []); })
-        .catch(function (e) { throw new Error(errText(e)); });
+      var run = function () {
+        return Promise.resolve().then(function () { return F[fn].apply(null, args || []); }).catch(function (e) { throw new Error(errText(e)); });
+      };
+      if (CACHED[fn]) return cachedCall(fn, args || [], run);
+      if (!PURE[fn]) dropCache();
+      return run().then(function (d) { if (!PURE[fn]) dropCache(); return d; }, function (e) { if (!PURE[fn]) dropCache(); throw e; });
     }
   };
   return API;

@@ -3094,6 +3094,13 @@
   // ---------- start ----------
   // Supabase: the sign-in is kept by Supabase in this browser
   Bridge.onSignedOut = function (msg) { toLogin(msg); };
+  // Supabase: a tab shows its last data at once; when the fresh copy differs, show that too (not while a dialog is open)
+  Bridge.onFresh = function (fn) {
+    if ($('modalRoot').children.length) return;
+    var m = { getPayments: ['payments', loadPayments], listRequests: ['approvals', loadRequests], getMessageThreads: ['messages', loadThreads],
+      listUsers: ['users', loadUsers], getLogs: ['logs', loadLogs], getAiActivity: ['aiact', loadAiAct] }[fn];
+    if (m && curTab() === m[0]) m[1]();
+  };
   Bridge.start().then(function (st) {
     if (st === 'app') { S.token = 'supabase'; loadApp(); }
     else if (st === 'pwd') { S.token = 'supabase'; showPwd(true); }
