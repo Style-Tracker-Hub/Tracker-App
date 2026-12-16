@@ -20,3 +20,6 @@
 td.scancell { white-space: nowrap; }
 td.scancell .scanlink { font-weight: 600; text-decoration: underline; margin-right: 8px; }
 td.scancell .scanpend { color: #b26a00; }
+/* keep the Invoice Scan column in view at the right edge, even when the table scrolls sideways */
+.tablewrap th.scancol, .tablewrap td.scancol { position: sticky; right: 0; background: var(--panel, #fff); box-shadow: -1px 0 0 var(--line); z-index: 1; }
+.tablewrap thead th.scancol { z-index: 3; background: #fafafa; }
