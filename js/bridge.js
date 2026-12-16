@@ -429,7 +429,7 @@ var Bridge = (function () {
     if (m.is_admin) return 'admin';
     return { entry: 'entry', merchandiser: 'merch', qc: 'qc', view: 'view' }[m.payments_role] || 'off';
   }
-  function payOut(p, cq, skus, rem, pend, groups, side) {
+  function payOut(p, cq, skus, rem, pend, groups, side, files) {
     var root = p.parent_payment_id || p.id;
     var group = (groups[root] || []).filter(function (x) { return x !== p.id; });
     var totalDebit = Number(p.total_debit) || 0;
@@ -442,12 +442,31 @@ var Bridge = (function () {
       skus: (skus || []).map(function (l) { return l.sku; }).join('\n'), invDate: s(p.invoice_date), invNo: s(p.invoice_no), supplier: s(p.supplier_name),
       amount: num(p.amount), mDebit: num(p.merch_debit_amount), mDebitReason: s(p.merch_debit_reason), qDebit: num(p.qc_debit_amount),
       qDebitReason: s(p.qc_debit_reason), dnNo: s(p.dn_no), remarks: (rem || []).map(remarkLine).join('\n'), status: PAY_STATUS[p.status] || words(p.status),
-      partialWith: group.map(pad)
+      partialWith: group.map(pad),
+      // Supabase: invoice scans (kept in Google Drive; the app has only the link)
+      files: (files || []).map(function (f) { return { id: f.id, name: s(f.file_name), url: s(f.drive_url) || ('https://drive.google.com/file/d/' + f.drive_file_id + '/view'),
+        size: +f.size_bytes || 0, by: nameOf(f.uploaded_by), at: kDateTime(f.uploaded_at), mine: f.uploaded_by === me().id }; }),
+      canUpload: side === 'admin' || (side === 'merch' && p.partial_approved !== false && [me().id].concat(me().also_handles || []).indexOf(p.merchandiser_id) >= 0)
     };
     if (side !== 'qc') { o.chequeNo = s(cq && cq.cheque_no); o.chequeDate = s(cq && cq.cheque_date); o.bank = s(cq && cq.bank_name); }
     o.dnSuggest = totalDebit > 0 && o.invNo && o.invDate ? 'DN-' + o.invNo + '-' + o.invDate.slice(5, 7) + '-' + o.invDate.slice(2, 4) : '';
     return o;
   }
+  function by0(list, k) { var o = {}; (list || []).forEach(function (x) { (o[x[k]] = o[x[k]] || []).push(x); }); return o; }
+  // Supabase: invoice scans go to Google Drive through the Edge Function payment-files
+  async function uploadInvoice(payId, file) {
+    if (!file) fail('Choose a file first.');
+    if (file.size > 10 * 1024 * 1024) fail('The file is bigger than 10 MB. Scan at a lower resolution or save as PDF.');
+    var sess = (await sb.auth.getSession()).data.session;
+    var fd = new FormData(); fd.append('payment_id', String(pid(payId))); fd.append('file', file, file.name);
+    var res = await fetch(CFG.supabaseUrl + '/functions/v1/payment-files', { method: 'POST',
+      headers: { apikey: CFG.publishableKey, Authorization: 'Bearer ' + (sess ? sess.access_token : '') }, body: fd });
+    var d = {}; try { d = await res.json(); } catch (e) { d = { error: 'The server did not answer. Try again.' }; }
+    if (!res.ok || d.error) fail(d.error || d.message || ('Error ' + res.status));
+    var f = d.file || {};
+    return { ok: true, shared: d.shared, file: { id: f.id, name: s(f.file_name), url: s(f.drive_url), size: +f.size_bytes || 0, by: nameOf(f.uploaded_by), at: kDateTime(f.uploaded_at), mine: true } };
+  }
+  async function removeInvoice(fileId) { chk(await sb.rpc('payment_file_remove', { p_id: +fileId })); return { ok: true }; }
   async function getPayments() {
     var side = paySide(), m = me();
     if (side === 'off') fail('You do not have the Payments tab.');
@@ -457,15 +476,16 @@ var Bridge = (function () {
       side === 'qc' ? [] : chunked(ids, function (part) { return sb.from('payment_cheques').select('*').in('payment_id', part); }),
       chunked(ids, function (part) { return sb.from('payment_skus').select('*').in('payment_id', part).order('payment_id').order('line_no'); }),
       chunked(ids, function (part) { return sb.from('payment_remarks').select('id,payment_id,text,written_at,written_by').in('payment_id', part).is('deleted_at', null).order('written_at').order('id'); }),
-      selectAll(function () { return sb.from('change_requests').select('id,payment_id').eq('season_id', App.season).not('payment_id', 'is', null).in('status', ['pending_head', 'pending_admin']); })]);
-    var cqs = all[0], skus = all[1], rem = all[2], reqs = all[3];
+      selectAll(function () { return sb.from('change_requests').select('id,payment_id').eq('season_id', App.season).not('payment_id', 'is', null).in('status', ['pending_head', 'pending_admin']); }),
+      chunked(ids, function (part) { return sb.from('payment_files').select('id,payment_id,file_name,size_bytes,drive_file_id,drive_url,uploaded_at,uploaded_by').in('payment_id', part).is('deleted_at', null).order('uploaded_at'); })]);
+    var cqs = all[0], skus = all[1], rem = all[2], reqs = all[3], pf = by0(all[4], 'payment_id');
     var by = function (list, k) { var o = {}; list.forEach(function (x) { (o[x[k]] = o[x[k]] || []).push(x); }); return o; };
     var cq = {}; cqs.forEach(function (x) { cq[x.payment_id] = x; });
     var sk = by(skus, 'payment_id'), rm = by(rem, 'payment_id'), pend = {};
     reqs.forEach(function (q) { pend[q.payment_id] = true; });
     var groups = {}; rows.forEach(function (p) { var r = p.parent_payment_id || p.id; (groups[r] = groups[r] || []).push(p.id); });
     C.payRemarks = rm; C.payments = {}; rows.forEach(function (p) { C.payments[p.id] = p; });
-    var out = rows.map(function (p) { return payOut(p, cq[p.id], sk[p.id], rm[p.id], pend[p.id], groups, side); });
+    var out = rows.map(function (p) { return payOut(p, cq[p.id], sk[p.id], rm[p.id], pend[p.id], groups, side, pf[p.id]); });
     var edit = ['admin', 'entry', 'merch', 'qc'].indexOf(side) >= 0;
     var merchOpts = (side === 'admin' || side === 'entry') ? merchPeople().map(function (p) { return p.display_name; }).sort() : myMerchNames();
     return {
@@ -876,6 +896,8 @@ var Bridge = (function () {
 
     getPayments: async function () { await session(); return getPayments(); },
     savePayment: async function (p) { await session(); return savePayment(p); },
+    uploadInvoice: async function (payId, file) { await session(); return uploadInvoice(payId, file); },
+    removeInvoice: async function (fileId) { await session(); return removeInvoice(fileId); },
     saveQc: async function (p) { await session(); return saveQc(p); },
     approveDn: async function (id, version, dn) { await session(); await rpcs('payment_approve_dn', { p_id: pid(id), p_dn_no: dn, p_version: version || null }); return true; },
     deletePayment: async function (id, reason) { await session(); await rpcs('payment_delete', { p_id: pid(id), p_reason: reason }); return true; },

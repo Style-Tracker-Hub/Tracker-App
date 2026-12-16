@@ -11,3 +11,9 @@
 .setgrid .muted, .modal .muted { color: var(--muted); }
 .setgrid input.small { width: 80px; }
 @media (max-width: 760px) { .seasonpick { order: 5; } .setgrid { grid-template-columns: 1fr; } }
+/* Invoice scans on a payment (Google Drive links) */
+.invlist { margin: 6px 0; }
+.invrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.invrow .invname { font-weight: 600; word-break: break-all; }
+.invrow .who2 { margin: 0; flex: 1; }
+.invclip { cursor: default; }

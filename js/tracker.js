@@ -1441,7 +1441,7 @@
         else if (k === 'month') td = el('td', { text: monthLabel(v) });
         else if (k === 'invDate' || k === 'chequeDate') td = el('td', { text: fmtDate(v) });
         else if (k === 'id') td = el('td', null, [v, r.pending ? el('span', { cls: 'flag', title: 'Waiting for Admin approval', text: ' ⏳' }) : null]);
-        else if (k === 'invNo') td = el('td', null, [v || '', r.partialWith && r.partialWith.length ? el('span', { cls: 'ptag', title: 'Partial payment: this invoice is also in ' + r.partialWith.join(', '), text: 'Partial' }) : null]);
+        else if (k === 'invNo') td = el('td', null, [v || '', r.files && r.files.length ? el('span', { cls: 'invclip', title: r.files.length + ' invoice scan' + (r.files.length > 1 ? 's' : '') + ' in Google Drive', text: ' 📎' }) : null, r.partialWith && r.partialWith.length ? el('span', { cls: 'ptag', title: 'Partial payment: this invoice is also in ' + r.partialWith.join(', '), text: 'Partial' }) : null]);
         else if (k === 'remarks') td = el('td', { cls: 'rmk', title: v || null, text: (v || '').split('\n')[0] });
         else td = el('td', { text: v == null ? '' : String(v) });
         tr.appendChild(td);
@@ -1486,6 +1486,44 @@
       el('h3', null, [el('span', { cls: 'dot y' }), '1 · Payment details']),
       el('div', { cls: 'who2', text: 'Filled by the Payments entry user.' + (side === 'entry' && !add ? ' A blank field can be filled now; changing a filled value goes to the Admin for approval.' : '') }),
       el('div', { cls: 'grid2' }, eFields.map(function (f) { return field(lab(f[0]), mk(f[0], f[1], f[2]), tagOf(f[0])); }))
+    ]);
+    // ---- Supabase: invoice scans, kept in Google Drive; the app shows the Drive link
+    var files = (r.files || []).slice();
+    var fileList = el('div', { cls: 'invlist' });
+    var fileErr = el('div', { cls: 'error' });
+    function drawFiles() {
+      clear(fileList);
+      if (!files.length) { fileList.appendChild(el('div', { cls: 'who2', text: 'No invoice scan yet.' })); return; }
+      files.forEach(function (f) {
+        fileList.appendChild(el('div', { cls: 'invrow' }, [
+          el('a', { href: f.url, target: '_blank', rel: 'noopener', cls: 'invname', title: 'Opens in Google Drive', text: '📄 ' + f.name }),
+          el('span', { cls: 'who2', text: (f.size ? Math.max(1, Math.round(f.size / 1024)) + ' KB · ' : '') + (f.by ? f.by + ' · ' : '') + f.at }),
+          el('a', { href: f.url, target: '_blank', rel: 'noopener', cls: 'btn secondary small', text: 'Open / Download' }),
+          admin || (f.mine && r.canUpload) ? el('button', { cls: 'btn secondary small', type: 'button', text: 'Remove', onclick: function (ev) {
+            var b = ev.currentTarget; if (!window.confirm('Remove "' + f.name + '" from this payment? The file stays in Google Drive.')) return;
+            b.disabled = true; fileErr.textContent = '';
+            api('removeInvoice', S.token, f.id).then(function () { files = files.filter(function (x) { return x.id !== f.id; }); drawFiles(); toast('Invoice scan removed.'); loadPayments(); })
+              .catch(function (e) { fileErr.textContent = e.message; b.disabled = false; });
+          } }) : null
+        ]));
+      });
+    }
+    drawFiles();
+    var filePick = el('input', { type: 'file', accept: 'application/pdf,image/*', style: 'display:none' });
+    var upBtn = el('button', { cls: 'btn small', type: 'button', text: 'Upload invoice', onclick: function () { filePick.click(); } });
+    filePick.addEventListener('change', function () {
+      var f = filePick.files[0]; if (!f) return;
+      fileErr.textContent = ''; upBtn.disabled = true; upBtn.textContent = 'Uploading…';
+      api('uploadInvoice', S.token, r.id, f).then(function (res) {
+        files.push(res.file); drawFiles(); toast('Invoice scan saved in Google Drive.'); loadPayments();
+      }).catch(function (e) { fileErr.textContent = e.message; })
+        .then(function () { upBtn.disabled = false; upBtn.textContent = 'Upload invoice'; filePick.value = ''; });
+    });
+    var secF = add ? null : el('div', { cls: 'psec' }, [
+      el('h3', null, [el('span', { cls: 'dot n' }), 'Invoice scans']),
+      el('div', { cls: 'who2', text: 'Saved in Google Drive. Open / Download opens the file in Drive. ' + (r.canUpload ? 'PDF or picture, up to 10 MB.' : 'The merchandiser of this payment uploads the scans.') }),
+      fileList, fileErr,
+      r.canUpload ? el('div', { cls: 'selbar' }, [upBtn, filePick]) : null
     ]);
     // ---- step 2: product and SKUs (Merchandiser)
     var skuBox = mk('skus', 'textarea'); inp.skus.style.minHeight = '80px';
@@ -1579,7 +1617,7 @@
       !add && r.partialWith && r.partialWith.length ? el('div', { cls: 'note info', text: 'Partial payment: this invoice is also in ' + r.partialWith.join(', ') + '.' }) : null,
       !edit && !held ? el('div', { cls: 'note info', text: 'You have view-only access to Payments.' }) : null
     ]);
-    openModal(el('div', null, [head, secE, secM, secO, secD, secR, secG, reasonWrap, errBox,
+    openModal(el('div', null, [head, secE, secF, secM, secO, secD, secR, secG, reasonWrap, errBox,
       el('div', { cls: 'actions' }, [
         admin && !add ? el('button', { cls: 'btn danger left', type: 'button', text: 'Delete payment', onclick: function () { deletePaymentDialog(r); } }) : null,
         el('button', { cls: 'btn secondary', type: 'button', text: 'Close', onclick: closeModal }),
