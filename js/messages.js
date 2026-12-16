@@ -113,7 +113,8 @@ var Messages = {
       }
       B.appendChild(h('div', { class: 'bub' + (mineMsg ? ' mine' : '') + (m.deleted_at ? ' del' : '') },
         h('div', { class: 'bt', text: (self.pins[m.id] ? '📌 ' : '') + m.text }),
-        m.context && m.context.screen && m.context.screen !== 'Messages' ? h('div', { class: 'ctxbox', text: 'From screen: ' + m.context.screen }) : null,
+        m.context && m.context.kind === 'ai_help' && isAdmin() ? h('div', { class: 'ctxbox', text: helpContextText(m.context) })
+          : m.context && m.context.screen && m.context.screen !== 'Messages' ? h('div', { class: 'ctxbox', text: 'From screen: ' + m.context.screen }) : null,
         h('div', { class: 'bm' }, (mineMsg ? 'You' : (nameOf(m.sender_id) || 'User')) + ' · ' + fmtTime(m.sent_at) + (m.edited_at ? ' (edited)' : '') + (m.deleted_at ? ' (deleted)' : ''), acts)));
     });
     B.scrollTop = B.scrollHeight;
@@ -190,3 +191,10 @@ var Messages = {
   }
 };
 App.tabs.messages = Messages;
+
+// a help request sent from the AI Assistant: what the Admin sees under the message
+function helpContextText(c) {
+  return ['Help request from the AI Assistant', c.screen ? 'Screen: ' + (c.tab ? words(c.tab) + ' · ' : '') + c.screen : (c.tab ? 'Tab: ' + words(c.tab) : ''),
+    c.errors && c.errors.length ? 'Error: ' + c.errors.join(' | ') : '', c.question ? 'Asked the AI: ' + c.question : '',
+    c.answer ? 'AI said: ' + c.answer : ''].filter(Boolean).join('\n');
+}

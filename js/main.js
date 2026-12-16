@@ -40,6 +40,7 @@ async function startApp() {
   Bell.load();
   Badges.load();
   live();
+  Helper.init();
 }
 
 // ---------- sign-in ----------
@@ -84,6 +85,7 @@ async function signOut(msg) {
   try { await sb.auth.signOut(); } catch (e) { /* already signed out */ }
   if (App.channel) { sb.removeChannel(App.channel); App.channel = null; }
   App.me = null;
+  $('helpPanel').classList.add('hidden'); $('helpFab').classList.add('hidden');
   location.hash = '';
   view('loginView');
   $('lgErr').textContent = msg || '';

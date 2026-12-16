@@ -342,7 +342,7 @@ function allowedTabs() {
   if (m.is_admin || m.payments_role !== 'off') t.push('payments');
   if (m.role !== 'qc') t.push('approvals');
   t.push('messages');
-  if (m.is_admin) t.push('users', 'settings', 'logs');
+  if (m.is_admin) t.push('users', 'settings', 'logs', 'aiact');
   return t;
 }
 function showTab(name) {

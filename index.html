@@ -60,6 +60,7 @@
       <button data-tab="users" type="button">Users</button>
       <button data-tab="settings" type="button">Settings</button>
       <button data-tab="logs" type="button">Activity Log</button>
+      <button data-tab="aiact" type="button">AI Activity</button>
     </nav>
     <main>
       <div id="t-styles" class="tab hidden"></div>
@@ -69,6 +70,7 @@
       <div id="t-users" class="tab hidden"></div>
       <div id="t-settings" class="tab hidden"></div>
       <div id="t-logs" class="tab hidden"></div>
+      <div id="t-aiact" class="tab hidden"></div>
     </main>
   </div>
 
@@ -77,6 +79,8 @@
     <div class="np-list" id="npList"></div>
   </div>
   <div id="toast" class="hidden"></div>
+  <button id="helpFab" class="hidden" type="button" title="Ask the AI Assistant how to do something">AI Assistant</button>
+  <div id="helpPanel" class="hidden"></div>
   <div id="bootMsg" class="loading">Loading…</div>
 
   <script src="vendor/supabase.js"></script>
@@ -88,6 +92,7 @@
   <script src="js/approvals.js"></script>
   <script src="js/messages.js"></script>
   <script src="js/admin.js"></script>
+  <script src="js/assistant.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>
