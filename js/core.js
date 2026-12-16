@@ -223,21 +223,6 @@ function makeTable(cols, onRow, opts) {
   return { el: h('div', null, wrap, pager), render: function (r) { rows = r; page = 0; draw(); }, redraw: draw };
 }
 
-function exportXlsx(fileName, sheet, cols, rows) {
-  var data = [cols.map(function (c) { return c.t; })];
-  rows.forEach(function (r) {
-    data.push(cols.map(function (c) {
-      var v = c.xget ? c.xget(r) : (c.get ? c.get(r) : r[c.k]);
-      if (v && v.nodeType) v = v.textContent;
-      return v == null ? '' : v;
-    }));
-  });
-  var wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), sheet);
-  XLSX.writeFile(wb, fileName);
-  rpc('log_download', { p_what: fileName, p_rows: rows.length }).catch(function () {});
-}
-
 // tab-separated text pasted from Excel -> array of objects, by the header row
 function parsePaste(text, keyMap) {
   var lines = String(text || '').replace(/\r/g, '').split('\n').filter(function (l) { return l.trim() !== ''; });
