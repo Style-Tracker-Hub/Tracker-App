@@ -1371,7 +1371,7 @@
     var c = [['month', 'Month'], ['merch', 'Merchandiser'], ['supplier', 'Supplier'], ['invNo', 'Invoice #'],
       ['invDate', 'Invoice Date'], ['amount', 'Amount', 'num']];
     if (S.pay.side !== 'qc') c.push(['chequeNo', 'Cheque #'], ['chequeDate', 'Cheque Date']);
-    c.push(['qc', 'QC'], ['totalDebit', 'Debit', 'num'], ['dnNo', 'DN No'], ['status', 'Status'], ['remarks', 'Remarks']);
+    c.push(['qc', 'QC'], ['totalDebit', 'Debit', 'num'], ['dnNo', 'DN No'], ['status', 'Status'], ['remarks', 'Remarks'], ['scan', 'Invoice Scan']);   // Supabase: Invoice Scan column
     return c;
   }
   // numbers: small to large (▲) or large to small (▼); words: A to Z (▲) or Z to A (▼); blanks always last
@@ -1380,6 +1380,7 @@
     if (!k) return rows.slice().sort(function (a, b) { return b.id.localeCompare(a.id); });   // newest first
     var val = function (r) {
       if (k === 'qc') return r.lines.length ? r.lines.filter(function (l) { return l.result; }).length / r.lines.length : '';
+      if (k === 'scan') return r.files && r.files.length ? 'Download' : 'Pending scan';
       if (k === 'amount' || k === 'totalDebit') { var n = Number(r[k]); return r[k] === '' || r[k] == null || (k === 'totalDebit' && !n) ? '' : n; }
       return r[k] == null ? '' : String(r[k]).trim();
     };
@@ -1441,8 +1442,12 @@
         else if (k === 'month') td = el('td', { text: monthLabel(v) });
         else if (k === 'invDate' || k === 'chequeDate') td = el('td', { text: fmtDate(v) });
         else if (k === 'id') td = el('td', null, [v, r.pending ? el('span', { cls: 'flag', title: 'Waiting for Admin approval', text: ' ⏳' }) : null]);
-        else if (k === 'invNo') td = el('td', null, [v || '', r.files && r.files.length ? el('span', { cls: 'invclip', title: r.files.length + ' invoice scan' + (r.files.length > 1 ? 's' : '') + ' in Google Drive', text: ' 📎' }) : null, r.partialWith && r.partialWith.length ? el('span', { cls: 'ptag', title: 'Partial payment: this invoice is also in ' + r.partialWith.join(', '), text: 'Partial' }) : null]);
+        else if (k === 'invNo') td = el('td', null, [v || '', r.partialWith && r.partialWith.length ? el('span', { cls: 'ptag', title: 'Partial payment: this invoice is also in ' + r.partialWith.join(', '), text: 'Partial' }) : null]);
         else if (k === 'remarks') td = el('td', { cls: 'rmk', title: v || null, text: (v || '').split('\n')[0] });
+        else if (k === 'scan') td = el('td', { cls: 'scancell' }, r.files && r.files.length ? r.files.map(function (f, i) {
+          return el('a', { href: f.url, target: '_blank', rel: 'noopener', cls: 'scanlink', title: f.name + ' (opens in Google Drive)', text: 'Download' + (r.files.length > 1 ? ' ' + (i + 1) : ''),
+            onclick: function (e) { e.stopPropagation(); } });
+        }) : [el('span', { cls: 'scanpend', text: 'Pending scan' })]);
         else td = el('td', { text: v == null ? '' : String(v) });
         tr.appendChild(td);
       });

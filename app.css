@@ -16,4 +16,7 @@
 .invrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .invrow .invname { font-weight: 600; word-break: break-all; }
 .invrow .who2 { margin: 0; flex: 1; }
-.invclip { cursor: default; }
+/* Invoice Scan column in the Payments list */
+td.scancell { white-space: nowrap; }
+td.scancell .scanlink { font-weight: 600; text-decoration: underline; margin-right: 8px; }
+td.scancell .scanpend { color: #b26a00; }
