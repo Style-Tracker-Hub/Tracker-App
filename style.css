@@ -207,6 +207,12 @@
   .seen .bact { margin-left: 0; } .seen-list { font-size: 12px; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 4px; text-align: left; }
   .seen-list b { display: block; margin: 4px 0 2px; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .mention { color: #1f5fae; font-weight: 600; }
+  .seasonbox { display: flex; flex-direction: column; margin-left: 18px; padding-left: 18px; border-left: 1px solid var(--line); }
+  .seasonbox label { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 2px; }
+  .seasonbox select { font-size: 12.5px; padding: 3px 26px 3px 8px; min-width: 210px; height: auto; }
+  .note.closedSeason { margin: 0 0 12px; }
+  .updating { color: #b06a00 !important; } .updating::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #b06a00; margin-right: 6px; animation: upd 1s infinite alternate; }
+  @keyframes upd { from { opacity: .25; } to { opacity: 1; } }
   .mth-btns { display: flex; gap: 6px; flex-wrap: wrap; } .mth.closed .mth-title { color: var(--muted); }
   .mc-ginfo { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; } .mc-ginfo small { color: var(--muted); }
   .grp-people { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px 10px; } .bub.mine .mention { color: #9cc7ff; }
@@ -395,6 +401,13 @@
   .mc-send { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .mc-send .checkline { font-size: 11.5px; margin: 0; white-space: nowrap; }
   td.muted { color: #888; font-size: 12px; }
+  .xopt { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 15px; text-transform: none; letter-spacing: 0; cursor: pointer; }
+  .xopt input { width: auto; margin: 0; }
+  .xrange { display: flex; gap: 16px; margin: 6px 0 8px 26px; }
+  .xrange label { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-size: 14px; }
+  .xrange select { width: auto; min-width: 110px; }
+  .actbar { display: flex; align-items: center; gap: 12px; justify-content: center; padding: 8px 16px; background: #fff4d6; border-bottom: 2px solid #e0a800; color: #5a4300; font-size: 14px; }
+  .actbar b { font-weight: 700; }
   .pill.PApproved { background: var(--ok); } .pill.PPending { background: var(--warn); } .pill.PRejected { background: var(--bad); }
   .pmiss { color: #b42318; font-size: 12px; font-style: italic; }
   .exs { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }

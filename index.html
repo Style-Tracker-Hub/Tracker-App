@@ -15,7 +15,7 @@
 <section id="v-login" class="center hidden">
   <form class="card login" id="loginForm" autocomplete="on">
     <img class="loginlogo" src="logo.png" alt="Ideas">
-    <h1><span class="seasonCode">SS-27</span> Style Tracker</h1>
+    <h1 id="loginTitle">Style Tracker</h1>
     <p>Sign in with the ID given to you by the Admin.</p>
     <label for="lu">Username</label>
     <input type="text" id="lu" autocomplete="username" required>
@@ -47,8 +47,8 @@
 <section id="v-app" class="hidden">
   <header>
     <div class="brand"><img class="brandlogo" src="logo.png" alt="Ideas"><span class="brandsep"></span>
-      <div class="title"><span class="seasonCode">SS-27</span> Style Tracker<small>Western Apparel</small></div></div>
-    <label class="seasonpick hidden" id="seasonPick">Season <select id="seasonSel"></select></label>
+      <div class="title"><span id="seaCode">SS-27</span> Style Tracker<small>Western Apparel · <span id="seaName">Summer Sale 2027</span></small></div>
+      <div class="seasonbox"><label for="seasonSel">Season</label><select id="seasonSel" title="Change season"></select></div></div>
     <div class="who" id="who"></div>
     <button class="bell hidden" id="btnBell" type="button" title="Notifications" aria-label="Notifications">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
@@ -56,6 +56,8 @@
     <button class="btn" id="btnPwd" type="button">Change password</button>
     <button class="btn" id="btnLogout" type="button">Sign out</button>
   </header>
+  <div class="actbar hidden" id="actBar" role="status"><span id="actText"></span>
+    <button class="btn small" id="btnActStop" type="button">Stop acting</button></div>
   <nav id="tabs">
     <button data-tab="styles" class="active" type="button">Styles</button>
     <button data-tab="payments" class="hidden" type="button">Payments</button>
@@ -117,6 +119,7 @@
         <div class="count" id="payCount"></div>
         <button class="btn secondary small adminOnly hidden vbtn" id="btnPayCharts" type="button">▼ Show charts</button>
         <button class="btn secondary small" id="btnPayClear" type="button">Clear filters</button>
+        <button class="btn secondary small" id="btnPayXls" type="button">⬇ Download Excel</button>
         <button class="btn secondary small hidden" id="btnPayBulk" type="button">Bulk upload</button>
         <button class="btn small hidden" id="btnPayNew" type="button">+ New payment</button>
       </div>

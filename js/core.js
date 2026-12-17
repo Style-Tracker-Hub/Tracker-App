@@ -325,8 +325,8 @@ function allowedTabs() {
   if (!m) return t;
   if (m.is_admin || m.styles_access !== 'off') t.push('styles');
   if (m.is_admin || m.payments_role !== 'off') t.push('payments');
-  if (m.role !== 'qc') t.push('approvals');
-  t.push('messages');
+  if (m.role !== 'qc' && m.role !== 'audit') t.push('approvals');
+  if (m.role !== 'audit') t.push('messages');   // Audit: Payments only
   if (m.is_admin) t.push('users', 'settings', 'logs', 'aiact');
   return t;
 }

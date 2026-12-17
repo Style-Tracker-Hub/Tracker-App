@@ -5,9 +5,9 @@
 'use strict';
 
 var Bridge = (function () {
-  var ROLE = { admin: 'Admin', sub_admin: 'Admin', head: 'Head', merchandiser: 'Merchandiser', qc: 'QC' };
-  var ROLE_LABEL = { admin: 'Admin', sub_admin: 'Sub Admin', head: 'Head', merchandiser: 'Merchandiser', qc: 'QC' };
-  var ROLE_IN = { 'Merchandiser': 'merchandiser', 'Head': 'head', 'QC': 'qc', 'Sub Admin': 'sub_admin', 'Admin': 'admin' };
+  var ROLE = { admin: 'Admin', sub_admin: 'Admin', head: 'Head', merchandiser: 'Merchandiser', qc: 'QC', audit: 'Audit' };
+  var ROLE_LABEL = { admin: 'Admin', sub_admin: 'Sub Admin', head: 'Head', merchandiser: 'Merchandiser', qc: 'QC', audit: 'Audit' };
+  var ROLE_IN = { 'Merchandiser': 'merchandiser', 'Head': 'head', 'QC': 'qc', 'Audit': 'audit', 'Sub Admin': 'sub_admin', 'Admin': 'admin' };
   var CAP = { off: 'Off', view: 'View', edit: 'Edit', own: 'Own', team: 'Team', all: 'All' };
   var PAYROLE = { off: 'Off', view: 'View', entry: 'Entry', merchandiser: 'Merchandiser', qc: 'QC' };
   var PAYROLE_IN = { 'Off': 'off', 'View': 'view', 'Entry': 'entry', 'Merchandiser': 'merchandiser', 'QC': 'qc' };
@@ -30,13 +30,14 @@ var Bridge = (function () {
     launch_month: 'Launch Month', delivery: 'Delivery Date', fabric_type: 'Fabric Type', project_id: 'Project Number', rec_qty: 'Rec Qty' };
   // old payment field key -> database field
   var PKEY = { month: 'month', merch: 'merchandiser_id', supplier: 'supplier_name', invNo: 'invoice_no', invDate: 'invoice_date',
-    amount: 'amount', chequeNo: 'cheque_no', chequeDate: 'cheque_date', bank: 'bank_name', mDebit: 'merch_debit_amount',
+    amount: 'amount', chequeNo: 'cheque_no', chequeDate: 'cheque_date', bank: 'bank_name', chequeRecv: 'cheque_received_date', mDebit: 'merch_debit_amount',
     mDebitReason: 'merch_debit_reason', product: 'product_description', skus: 'skus' };
+  // Dec-2026: QC gives no debit (only the merchandiser side gives a DN); Cheque Received Date goes with the cheque details
   var EDITABLE = {
-    admin: ['month', 'merch', 'product', 'skus', 'invDate', 'invNo', 'supplier', 'amount', 'chequeNo', 'chequeDate', 'bank', 'mDebit', 'mDebitReason', 'qDebit', 'qDebitReason', 'remarks'],
-    entry: ['month', 'merch', 'supplier', 'invNo', 'invDate', 'amount', 'chequeNo', 'chequeDate', 'bank', 'mDebit', 'mDebitReason'],
+    admin: ['month', 'merch', 'product', 'skus', 'invDate', 'invNo', 'supplier', 'amount', 'chequeNo', 'chequeDate', 'bank', 'chequeRecv', 'mDebit', 'mDebitReason', 'remarks'],
+    entry: ['month', 'merch', 'supplier', 'invNo', 'invDate', 'amount', 'chequeNo', 'chequeDate', 'bank', 'chequeRecv', 'mDebit', 'mDebitReason'],
     merch: ['product', 'skus', 'mDebit', 'mDebitReason'],
-    qc: ['qDebit', 'qDebitReason'], view: [] };
+    qc: [], view: [], audit: [] };
 
   var C = { kpi: {}, styles: {}, remarks: {}, payRemarks: {}, conv: {}, overview: null, aiReady: null, profiles: null };
 
@@ -68,7 +69,8 @@ var Bridge = (function () {
   function teamId(name) { var k = String(name || '').trim().toLowerCase(); var t = App.lists.teams.find(function (x) { return x.name.toLowerCase() === k; }); return t ? t.id : null; }
   function stepName(id) { var st = stepOf(id); return st ? st.name : ''; }
   function remarkLine(r) { return kDate(r.written_at) + ' (' + (nameOf(r.written_by) || 'Admin') + '): ' + r.text; }
-  function stripLine(l) { return String(l).replace(/^\d{2}-[A-Za-z]{3}-\d{4} \([^)]*\):\s*/, ''); }
+  function payRemarkLine(r) { return kDate(r.written_at).slice(0, 7) + kDate(r.written_at).slice(9) + ' (' + (nameOf(r.written_by) || 'Admin') + '): ' + r.text; }   // Payments dates: 12-Dec-26
+  function stripLine(l) { return String(l).replace(/^\d{2}-[A-Za-z]{3}-(\d{4}|\d{2}) \([^)]*\):\s*/, ''); }
   function me() { return App.me; }
   async function lists(force) {   // the lists change rarely: read them again only when older than 20 seconds
     if (!force && C.listsAt && Date.now() - C.listsAt < 300000) return;   // every change made here clears this (see call)
@@ -84,27 +86,18 @@ var Bridge = (function () {
   }
 
   // ---------- season ----------
+  // The tracker screens own the season box; the bridge only turns a season code into the season row.
   function season() { return App.lists.seasons.find(function (x) { return x.id === App.season; }); }
-  function seasonCode() { var x = season(); return x ? x.code : (localStorage.getItem('st-season-code') || 'SS-27'); }
-  function showSeason() {
-    var code = seasonCode();
-    localStorage.setItem('st-season-code', code);
-    document.querySelectorAll('.seasonCode').forEach(function (n) { n.textContent = code; });
-    document.title = code + ' Style Tracker';
+  function seasonCode() { var x = season(); return x ? x.code : 'SS-27'; }
+  function currentSeason() { var l = App.lists.seasons; return l.find(function (x) { return x.is_default; }) || l[0]; }
+  function seasonOut(x) { return { code: x.code, name: x.name, status: x.status === 'closed' ? 'Closed' : 'Open', current: !!x.is_default }; }
+  function useSeason(code) {   // '' = the Current season
+    var c = String(code == null ? '' : code).trim().toUpperCase();
+    var x = c ? App.lists.seasons.find(function (v) { return v.code === c; }) : currentSeason();
+    if (!x) fail('Season "' + code + '" does not exist.');
+    App.season = x.id;
+    return x;
   }
-  function pickSeason() {
-    var list = App.lists.seasons, saved = +localStorage.getItem('st-season');
-    var d = list.find(function (x) { return x.id === saved; }) || list.find(function (x) { return x.is_default; }) || list[list.length - 1];
-    App.season = d ? d.id : null;
-    fillSeasonSelect();
-    $('seasonPick').classList.toggle('hidden', list.length < 2 && !adm());
-    showSeason();
-  }
-  $('seasonSel').addEventListener('change', function () {
-    localStorage.setItem('st-season', this.value);
-    location.reload();   // every screen loads again for the chosen season
-  });
-  showSeason();
 
   // ---------- sign-in, idle sign-out ----------
   function idleHours() { var v = App.lists.settings && App.lists.settings.idle_logout_hours; return v ? +v : 6; }
@@ -136,13 +129,15 @@ var Bridge = (function () {
     if (idleTooLong()) { await sb.auth.signOut().catch(function () {}); return 'You were signed out after ' + idleHours() + ' hours without use.'; }
     try { await refreshMe(); } catch (e) { await sb.auth.signOut().catch(function () {}); return errText(e); }
     touch();
-    pickSeason();
     return App.me.must_change_password ? 'pwd' : 'app';
   }
 
   // ---------- lists the old screens expect ----------
   function publicUser(p, handles) {
-    var a = p.role === 'admin' || p.role === 'sub_admin';
+    var a = p.role === 'admin' || p.role === 'sub_admin', au = p.role === 'audit';
+    if (au) return { id: p.id, username: p.username, name: p.display_name, role: 'Audit', sub: false, roleLabel: 'Audit', team: 'All', active: p.active,
+      mustChange: p.must_change_password, alsoHandles: [], stylesAccess: 'Off', paymentsAccess: 'View', paymentsScope: 'All', paymentsRole: 'View',
+      payBulk: false, aiHelper: false, lastLogin: kDateTime(p.last_login_at), locked: !!(p.locked_until && ms(p.locked_until) > Date.now()) };
     return {
       id: p.id, username: p.username, name: p.display_name, role: ROLE[p.role], sub: p.role === 'sub_admin', roleLabel: ROLE_LABEL[p.role],
       team: a || !p.team_id ? 'All' : teamName(p.team_id), active: p.active, mustChange: p.must_change_password,
@@ -335,12 +330,19 @@ var Bridge = (function () {
       : f === 'delivery_date' ? 'Delivery Date' : f === 'remark' ? 'Remarks' : (SLABEL[f] || f);
     return [label, logValue(f, o), logValue(f, n)];
   }
+  // Act as: "Fawad (as Muhammad Zeeshan)" and "Admin as Merchandiser"
+  function logWho(l) { var n = nameOf(l.user_id) || (l.user_id ? '' : 'System'); return l.acting_as ? n + ' (as ' + nameOf(l.acting_as) + ')' : n; }
+  function logRole(l) {
+    var r = ROLE_LABEL[l.role] || s(l.role);
+    if (!l.acting_as) return r;
+    var t = personBy(l.acting_as); return r + ' as ' + (t ? ROLE_LABEL[t.role] : '');
+  }
   function histRows(list) {
     var out = [];
     list.forEach(function (l) {
       var x = logField(l); if (!x) return;
       out.push({ 'Change Type': s(l.change_type), 'Field': x[0], 'Old Value': x[1], 'New Value': x[2],
-        'Date': kDate(l.at), 'Time': kTime(l.at), 'User Name': nameOf(l.user_id) || (l.user_id ? '' : 'System'), 'Reason': s(l.reason) });
+        'Date': kDate(l.at), 'Time': kTime(l.at), 'User Name': logWho(l), 'Reason': s(l.reason) });
     });
     return out;
   }
@@ -427,6 +429,7 @@ var Bridge = (function () {
   function paySide() {
     var m = me();
     if (m.is_admin) return 'admin';
+    if (m.role === 'audit') return 'audit';   // read-only, Complete payments only (the database keeps the rest out)
     return { entry: 'entry', merchandiser: 'merch', qc: 'qc', view: 'view' }[m.payments_role] || 'off';
   }
   function payOut(p, cq, skus, rem, pend, groups, side, files) {
@@ -434,21 +437,21 @@ var Bridge = (function () {
     var group = (groups[root] || []).filter(function (x) { return x !== p.id; });
     var totalDebit = Number(p.total_debit) || 0;
     var o = {
-      id: pad(p.id), version: p.version, updBy: nameOf(p.updated_by), createdBy: nameOf(p.created_by), importNote: s(p.imported_qc_notes),
+      id: pad(p.id), version: p.version, updOn: kIso(p.updated_at), updBy: nameOf(p.updated_by), createdBy: nameOf(p.created_by), importNote: s(p.imported_qc_notes),
       approval: p.partial_approved === false ? 'Pending' : '', mDebitBy: nameOf(p.merch_debit_by), qDebitBy: nameOf(p.qc_debit_by), totalDebit: totalDebit,
       dnStatus: p.dn_status === 'approved' ? 'Approved' : (p.dn_status === 'pending' ? 'Pending' : ''), pending: !!pend,
       lines: (skus || []).map(function (l) { return { line: l.line_no, sku: l.sku, date: s(l.qc_date), result: l.qc_result ? words(l.qc_result) : '', remark: s(l.qc_remark), updBy: l.qc_result || l.qc_date ? nameOf(l.updated_by) : '' }; }),
       month: s(p.month).slice(0, 7), merch: nameOf(p.merchandiser_id), product: s(p.product_description),
       skus: (skus || []).map(function (l) { return l.sku; }).join('\n'), invDate: s(p.invoice_date), invNo: s(p.invoice_no), supplier: s(p.supplier_name),
       amount: num(p.amount), mDebit: num(p.merch_debit_amount), mDebitReason: s(p.merch_debit_reason), qDebit: num(p.qc_debit_amount),
-      qDebitReason: s(p.qc_debit_reason), dnNo: s(p.dn_no), remarks: (rem || []).map(remarkLine).join('\n'), status: PAY_STATUS[p.status] || words(p.status),
+      qDebitReason: s(p.qc_debit_reason), dnNo: s(p.dn_no), remarks: (rem || []).map(payRemarkLine).join('\n'), status: PAY_STATUS[p.status] || words(p.status),
       partialWith: group.map(pad),
       // Supabase: invoice scans (kept in Google Drive; the app has only the link)
       files: (files || []).map(function (f) { return { id: f.id, name: s(f.file_name), url: s(f.drive_url) || ('https://drive.google.com/file/d/' + f.drive_file_id + '/view'),
         size: +f.size_bytes || 0, by: nameOf(f.uploaded_by), at: kDateTime(f.uploaded_at), mine: f.uploaded_by === me().id }; }),
       canUpload: side === 'admin' || (side === 'merch' && p.partial_approved !== false && [me().id].concat(me().also_handles || []).indexOf(p.merchandiser_id) >= 0)
     };
-    if (side !== 'qc') { o.chequeNo = s(cq && cq.cheque_no); o.chequeDate = s(cq && cq.cheque_date); o.bank = s(cq && cq.bank_name); }
+    if (side !== 'qc') { o.chequeNo = s(cq && cq.cheque_no); o.chequeDate = s(cq && cq.cheque_date); o.bank = s(cq && cq.bank_name); o.chequeRecv = s(cq && cq.cheque_received_date); }
     o.dnSuggest = totalDebit > 0 && o.invNo && o.invDate ? 'DN-' + o.invNo + '-' + o.invDate.slice(5, 7) + '-' + o.invDate.slice(2, 4) : '';
     return o;
   }
@@ -470,13 +473,13 @@ var Bridge = (function () {
   async function getPayments() {
     var side = paySide(), m = me();
     if (side === 'off') fail('You do not have the Payments tab.');
-    var rows = await selectAll(function () { return sb.from('payments').select('*').eq('season_id', App.season).is('deleted_at', null).order('id'); });
+    var rows = await selectAll(function () { return sb.from('payments').select('*').is('deleted_at', null).order('id'); });   // payments run by month, not by season
     var ids = rows.map(function (p) { return p.id; });
     var all = await Promise.all([   // the four reads at the same time
       side === 'qc' ? [] : chunked(ids, function (part) { return sb.from('payment_cheques').select('*').in('payment_id', part); }),
       chunked(ids, function (part) { return sb.from('payment_skus').select('*').in('payment_id', part).order('payment_id').order('line_no'); }),
       chunked(ids, function (part) { return sb.from('payment_remarks').select('id,payment_id,text,written_at,written_by').in('payment_id', part).is('deleted_at', null).order('written_at').order('id'); }),
-      selectAll(function () { return sb.from('change_requests').select('id,payment_id').eq('season_id', App.season).not('payment_id', 'is', null).in('status', ['pending_head', 'pending_admin']); }),
+      selectAll(function () { return sb.from('change_requests').select('id,payment_id').not('payment_id', 'is', null).in('status', ['pending_head', 'pending_admin']); }),
       chunked(ids, function (part) { return sb.from('payment_files').select('id,payment_id,file_name,size_bytes,drive_file_id,drive_url,uploaded_at,uploaded_by').in('payment_id', part).is('deleted_at', null).order('uploaded_at'); })]);
     var cqs = all[0], skus = all[1], rem = all[2], reqs = all[3], pf = by0(all[4], 'payment_id');
     var by = function (list, k) { var o = {}; list.forEach(function (x) { (o[x[k]] = o[x[k]] || []).push(x); }); return o; };
@@ -489,7 +492,7 @@ var Bridge = (function () {
     var edit = ['admin', 'entry', 'merch', 'qc'].indexOf(side) >= 0;
     var merchOpts = (side === 'admin' || side === 'entry') ? merchPeople().map(function (p) { return p.display_name; }).sort() : myMerchNames();
     return {
-      access: edit ? 'Edit' : 'View', side: side, scope: side === 'admin' ? 'All' : CAP[m.payments_scope], canCreate: side === 'admin' || side === 'entry',
+      access: edit ? 'Edit' : 'View', side: side, scope: side === 'admin' || side === 'audit' ? 'All' : CAP[m.payments_scope], canCreate: side === 'admin' || side === 'entry',
       canBulk: side === 'admin' || (side === 'entry' && !!m.payments_bulk_upload), editable: EDITABLE[side] || [], canRemark: edit, rows: out,
       options: { merch: merchOpts, supplier: uniqSorted(out.map(function (r) { return r.supplier; })), bank: uniqSorted(out.map(function (r) { return r.bank; })),
         product: uniqSorted(out.map(function (r) { return r.product; })) },
@@ -510,7 +513,7 @@ var Bridge = (function () {
     var f = p.fields || {}, side = paySide();
     var fields = payFields(f);
     if (!p.id) {   // a new payment
-      var add = Object.assign({ season_id: App.season, remark: p.newRemark || '' }, fields);
+      var add = Object.assign({ remark: p.newRemark || '' }, fields);   // the server files it under the Current season
       delete add.product_description; delete add.skus;
       var res = await rpcs('payment_add', { p: add, p_reason: p.reason || null });
       var later = {};
@@ -524,17 +527,10 @@ var Bridge = (function () {
       var r = await rpcs('payment_save', { p_id: id, p_fields: fields, p_new_remark: p.newRemark || null, p_reason: p.reason || null, p_version: p.version });
       out.applied = r.applied || []; out.requests = (r.requests || []).map(function (q) { return { level: levelShort(q.level), summary: q.summary }; }); out.version = r.version;
     }
-    if (side === 'admin' && ('qDebit' in f || 'qDebitReason' in f)) {   // the Admin may also change the QC debit
-      var qp = {};
-      if ('qDebit' in f) qp.qc_debit_amount = f.qDebit;
-      if ('qDebitReason' in f) qp.qc_debit_reason = f.qDebitReason;
-      var q = await rpcs('payment_save_qc', { p_id: id, p: qp, p_version: null });
-      out.applied.push('QC debit'); out.version = q.version;
-    }
     if (side === 'admin' && 'remarks' in f) {   // the Admin edits earlier remark lines
       var old = C.payRemarks[id] || [], lines = String(f.remarks).split('\n').filter(function (x) { return x.trim(); });
       for (var i = 0; i < old.length; i++) {
-        if (lines[i] === remarkLine(old[i])) continue;
+        if (lines[i] === payRemarkLine(old[i])) continue;
         await rpcs('payment_remark_edit', { p_id: old[i].id, p_text: lines[i] == null ? '' : stripLine(lines[i]) });
       }
       if (lines.length > old.length) await rpcs('payment_save', { p_id: id, p_fields: {}, p_new_remark: lines.slice(old.length).map(stripLine).join(' '), p_reason: null, p_version: null });
@@ -546,19 +542,16 @@ var Bridge = (function () {
   }
   async function saveQc(p) {
     var id = pid(p.id), body = { lines: (p.lines || []).map(function (l) { return { line_no: l.line, qc_date: l.date || '', qc_result: String(l.result || '').toLowerCase(), qc_remark: l.remark || '' }; }) };
-    if ('qDebit' in p) body.qc_debit_amount = p.qDebit;
-    if ('qDebitReason' in p) body.qc_debit_reason = p.qDebitReason;
     if (p.newRemark) body.new_remark = p.newRemark;
     var r = await rpcs('payment_save_qc', { p_id: id, p: body, p_version: p.version || null });
     var applied = [];
     if (r.lines) applied.push('QC results (' + r.lines + ' SKU' + (r.lines > 1 ? 's' : '') + ')');
-    if (r.debit) applied.push('QC debit');
     if (p.newRemark) applied.push('Remark');
     return { applied: applied.length ? applied : ['QC'], version: r.version };
   }
   function payBulkIn(r) {
     return { month: s(r.month), merchandiser: s(r.merch), supplier_name: s(r.supplier), invoice_no: s(r.invNo), invoice_date: s(r.invDate),
-      amount: s(r.amount).replace(/,/g, ''), cheque_no: s(r.chequeNo), cheque_date: s(r.chequeDate), bank_name: s(r.bank),
+      amount: s(r.amount).replace(/,/g, ''), cheque_no: s(r.chequeNo), cheque_date: s(r.chequeDate), bank_name: s(r.bank), cheque_received_date: s(r.chequeRecv),
       merch_debit_amount: s(r.mDebit).replace(/,/g, ''), merch_debit_reason: s(r.mDebitReason), remark: s(r.remarks) };
   }
 
@@ -590,7 +583,7 @@ var Bridge = (function () {
   function mentionables(kind, memberIds) {
     var out = [{ label: 'everyone', hint: 'Everyone', kind: 'all' }];
     App.lists.teams.forEach(function (t) { out.push({ label: t.name, hint: 'Team', kind: 'team' }); });
-    App.lists.people.filter(function (p) { return p.active && p.id !== me().id && (!memberIds || memberIds.indexOf(p.id) >= 0 || p.role === 'admin' || p.role === 'sub_admin'); })
+    App.lists.people.filter(function (p) { return p.active && p.role !== 'audit' && p.id !== me().id && (!memberIds || memberIds.indexOf(p.id) >= 0 || p.role === 'admin' || p.role === 'sub_admin'); })
       .forEach(function (p) { out.push({ label: p.display_name, hint: ROLE_LABEL[p.role] + (p.team_id ? ' · ' + teamName(p.team_id) : ''), kind: 'user' }); });
     return out;
   }
@@ -626,7 +619,7 @@ var Bridge = (function () {
     var isAdm = m.is_admin, dm = cr.kind === 'admin_dm';
     var pinOf = {}; pins.forEach(function (p) { pinOf[p.message_id] = p; });
     // who should see an announcement: every active user except the sender's side
-    var everyone = App.lists.people.filter(function (p) { return p.active && p.role !== 'admin' && p.role !== 'sub_admin'; });
+    var everyone = App.lists.people.filter(function (p) { return p.active && p.role !== 'admin' && p.role !== 'sub_admin' && p.role !== 'audit'; });
     var lastMine = null;
     msgs.forEach(function (x) { if (!x.deleted_at && (x.sender_id === m.id || (isAdm && cr.kind === 'user_admin' && personBy(x.sender_id) && personBy(x.sender_id).role.indexOf('admin') >= 0))) lastMine = x.id; });
     var out = msgs.map(function (x) {
@@ -696,14 +689,14 @@ var Bridge = (function () {
     if (paySide() !== 'off') {
       var pd = await getPayments(), qc = pd.side === 'qc';
       var ph = ['Payment ID', 'Month', 'Merchandiser Name', 'Product Name / Description', 'SKU / Item Code', 'Invoice Date', 'Invoice #', 'Supplier Name', 'Amount']
-        .concat(qc ? [] : ['Cheque #', 'Cheque Date', 'Bank Name'])
-        .concat(['Debit Amount (Merchandiser)', 'Reason for Debit Note (Merchandiser)', 'Debit Amount (QC)', 'Reason for Debit Note (QC)', 'DN No', 'Remarks',
-          'Debit By (Merchandiser)', 'Debit By (QC)', 'Total Debit', 'DN Status', 'Status', 'Imported QC Notes', 'Created On', 'Created By', 'Last Updated On', 'Last Updated By', 'Approval']);
+        .concat(qc ? [] : ['Cheque #', 'Cheque Date', 'Bank Name', 'Cheque Received Date'])
+        .concat(['Debit Amount (Merchandiser)', 'Reason for Debit Note (Merchandiser)', 'DN No', 'Remarks',
+          'Debit By (Merchandiser)', 'Total Debit', 'DN Status', 'Status', 'Imported QC Notes', 'Created On', 'Created By', 'Last Updated On', 'Last Updated By', 'Approval']);
       sheets.push({ name: 'Payments', header: ph, rows: pd.rows.map(function (r) {
         var p = C.payments[pid(r.id)];
         return [r.id, r.month ? { d: r.month + '-01 00:00:00' } : '', r.merch, r.product, r.skus, d(r.invDate), r.invNo, r.supplier, r.amount]
-          .concat(qc ? [] : [r.chequeNo, d(r.chequeDate), r.bank])
-          .concat([r.mDebit, r.mDebitReason, r.qDebit, r.qDebitReason, r.dnNo, r.remarks, r.mDebitBy, r.qDebitBy, r.totalDebit, r.dnStatus, r.status, r.importNote,
+          .concat(qc ? [] : [r.chequeNo, d(r.chequeDate), r.bank, d(r.chequeRecv)])
+          .concat([r.mDebit, r.mDebitReason, r.dnNo, r.remarks, r.mDebitBy, r.totalDebit, r.dnStatus, r.status, r.importNote,
             d(p.created_at), r.createdBy, d(p.updated_at), r.updBy, r.approval]);
       }) });
       var ql = [];
@@ -727,6 +720,55 @@ var Bridge = (function () {
       sheets: sheets, count: count, payments: pays };
   }
 
+  // Payments tab "Download Excel": one sheet, one row per SKU (its QC date, result and remark beside it);
+  // the payment's own columns are merged down over its SKU rows. Same payments as the tab (same rights).
+  async function exportPayments(opt) {
+    var okM = function (x) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(x || ''); };
+    var from = opt.from || '', to = opt.to || '';
+    if ((from && !okM(from)) || (to && !okM(to))) fail('Choose the months again.');
+    if (from && to && from > to) { var t0 = from; from = to; to = t0; }
+    var ml = function (x) { return MONTHS[+x.slice(5, 7) - 1] + '-' + x.slice(2, 4); };
+    var span = from && to ? (from === to ? ml(from) : ml(from) + '_to_' + ml(to)) : from ? 'from_' + ml(from) : to ? 'to_' + ml(to) : 'All_months';
+    var pd = await getPayments(), qc = pd.side === 'qc';
+    var COLS = [['Month', 'month'], ['Merchandiser Name', 'merch'], ['Product Name / Description', 'product'], ['Invoice Date', 'invDate'], ['Invoice #', 'invNo'],
+      ['Supplier Name', 'supplier'], ['SKU / Item Code', 'line:sku'], ['QC Inspection Date', 'line:date'], ['QC Result', 'line:result'], ['QC Remark', 'line:remark'],
+      ['Amount', 'amount']]
+      .concat(qc ? [] : [['Cheque #', 'chequeNo'], ['Cheque Date', 'chequeDate'], ['Bank Name', 'bank'], ['Cheque Received Date', 'chequeRecv']])
+      .concat([['Debit Amount', 'mDebit'], ['Reason for Debit Note', 'mDebitReason'], ['Total Debit', 'totalDebit'], ['DN No', 'dnNo'], ['Remarks', 'remarks']]);
+    var FMT = { 'Month': 'pmonth', 'Invoice Date': 'pdate', 'Cheque Date': 'pdate', 'Cheque Received Date': 'pdate', 'QC Inspection Date': 'pdate',
+      'Amount': 'money', 'Debit Amount': 'money', 'Total Debit': 'money' };
+    var W = { 'Month': 9, 'Merchandiser Name': 14, 'Product Name / Description': 28, 'SKU / Item Code': 26, 'QC Inspection Date': 12, 'QC Result': 9,
+      'QC Remark': 40, 'Invoice Date': 11, 'Invoice #': 16, 'Supplier Name': 24, 'Amount': 14, 'Cheque #': 13, 'Cheque Date': 11, 'Bank Name': 11,
+      'Cheque Received Date': 12, 'Debit Amount': 13, 'Reason for Debit Note': 30, 'Total Debit': 13, 'DN No': 18, 'Remarks': 40 };
+    var dOut = function (v) { var m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v || '')); return m ? { d: m[1] } : (v == null ? '' : v); };
+    var rows = [], merges = [], count = 0;
+    pd.rows.forEach(function (r) {
+      if (from && r.month < from) return;
+      if (to && r.month > to) return;
+      var lines = r.lines && r.lines.length ? r.lines.map(function (l) { return { sku: l.sku, date: l.date, result: l.result, remark: l.remark }; })
+        : r.skus ? r.skus.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).map(function (x) { return { sku: x }; }) : [{}];
+      count++;
+      var first = rows.length + 2;
+      lines.forEach(function (l, li) {
+        rows.push(COLS.map(function (c) {
+          var src = c[1];
+          if (src.indexOf('line:') === 0) { var v = l[src.slice(5)]; return src === 'line:date' ? dOut(v) : (v == null ? '' : v); }
+          if (li) return '';
+          var w = r[src];
+          if (src === 'month') return w ? { d: w + '-01' } : '';
+          return FMT[c[0]] === 'pdate' ? dOut(w) : (w == null ? '' : w);
+        }));
+      });
+      if (lines.length > 1) COLS.forEach(function (c, i) { if (c[1].indexOf('line:') !== 0) merges.push([first, i, first + lines.length - 1]); });
+    });
+    if (!count) fail('No payments in ' + span.replace(/_/g, ' ') + '.');
+    rpc('log_download', { p_what: count + ' payments · ' + span.replace(/_/g, ' '), p_rows: count }).catch(function () {});
+    var p = kparts(Date.now());
+    return { fileName: 'Payments_' + span + '_' + me().username + '_' + p.year + '-' + p.month + '-' + p.day + '_' + p.hour + p.minute + '.xlsx',
+      sheets: [{ name: 'Payments', header: COLS.map(function (c) { return c[0]; }), rows: rows, merges: merges, top: true, freezeCols: 3,
+        colFmt: COLS.map(function (c) { return FMT[c[0]] || 'text'; }), widths: COLS.map(function (c) { return W[c[0]] || 14; }) }], count: count };
+  }
+
   async function getLogs(n) {
     var want = Math.min(+n || 2000, 5000), pages = [];
     for (var from = 0; from < want; from += 1000) {   // the server gives at most 1,000 rows a time: ask for all pages at once
@@ -738,8 +780,8 @@ var Bridge = (function () {
     rows.forEach(function (l) {
       var x = logField(l); if (!x) return;
       var p = kparts(l.at);
-      out.push({ 'Date': kDate(l.at), 'Day': p.weekday, 'Time': kTime(l.at), 'User Name': nameOf(l.user_id) || (l.user_id ? '' : 'System'),
-        'Role': ROLE_LABEL[l.role] || s(l.role), 'SR#': l.entity === 'style' ? s(l.entity_id) : l.entity === 'payment' ? pad(l.entity_id) : '',
+      out.push({ 'Date': kDate(l.at), 'Day': p.weekday, 'Time': kTime(l.at), 'User Name': logWho(l),
+        'Role': logRole(l), 'SR#': l.entity === 'style' ? s(l.entity_id) : l.entity === 'payment' ? pad(l.entity_id) : '',
         'Style': s(l.label), 'Field': x[0], 'Old Value': x[1], 'New Value': x[2], 'Change Type': s(l.change_type), 'Reason': s(l.reason) });
     });
     return out;
@@ -772,9 +814,9 @@ var Bridge = (function () {
       var r = await sb.auth.setSession({ access_token: dta.access_token, refresh_token: dta.refresh_token });
       if (r.error) throw r.error;
       touch();
+      await rpc('act_as_stop').catch(function () {});   // a new sign-in always starts as yourself
       await lists(true);
       await refreshMe();
-      pickSeason();
       return { token: 'supabase', mustChange: !!App.me.must_change_password };
     },
     changePassword: async function (cur, nw) {
@@ -783,14 +825,46 @@ var Bridge = (function () {
       await refreshMe();
       return { welcomed: before && !adm() };
     },
-    logout: async function () { App.me = null; await sb.auth.signOut(); },
+    logout: async function () { await rpc('act_as_stop').catch(function () {}); App.me = null; await sb.auth.signOut(); },
+    getPublicSeason: async function () {   // the sign-in page: the Current season's code and name
+      var r = await sb.rpc('public_season');
+      return r.error || !r.data ? { code: '', name: '' } : { code: s(r.data.code), name: s(r.data.name) };
+    },
+    getSeasons: async function () {
+      await session();
+      var list = await rpcs('season_list');
+      return list.map(function (x) { var o = seasonOut({ code: x.code, name: x.name, status: x.status, is_default: x.current }); if (x.styles != null) o.styles = x.styles; return o; });
+    },
+    saveSeason: async function (x) {
+      await session();
+      x = x || {};
+      var body = { code: s(x.code), name: s(x.name), is_new: !!x.isNew };
+      if (x.status) body.status = String(x.status).toLowerCase();
+      if (x.current) body.current = true;
+      await rpcs('season_save', { p: body });
+      await lists(true);
+      return true;
+    },
+    startActAs: async function (username) {
+      await session();
+      var cur = await profileByUsername(username);
+      await rpcs('act_as_start', { p_user: cur.id });
+      C.meAt = 0; C.listsAt = 0; C.prefetched = false; C.ensured = false; C.aiReady = null; C.projects = null;
+      return true;
+    },
+    stopActAs: async function () {
+      await session();
+      await rpcs('act_as_stop');
+      C.meAt = 0; C.listsAt = 0; C.prefetched = false; C.ensured = false; C.aiReady = null; C.projects = null;
+      return true;
+    },
 
-    getBootstrap: async function () {
+    getBootstrap: async function (code) {
       await session();
       await Promise.all([lists(), !C.meAt || Date.now() - C.meAt > 20000 ? refreshMe() : null]);
       if (App.me.must_change_password) fail('PASSWORD_CHANGE_REQUIRED');
-      if (!App.season) pickSeason();
-      showSeason();
+      var was = App.season, sea = useSeason(code);
+      if (was !== App.season) { C.projects = null; RC = {}; RCgen++; }
       var m = me(), a = adm();
       var stylesOn = a || m.styles_access !== 'off';
       var pp = projectsOut();   // the rows need the projects: loadStyles waits for them
@@ -802,8 +876,10 @@ var Bridge = (function () {
       if (!C.prefetched) { C.prefetched = true; setTimeout(prefetch, 1500); }
       var steps = App.lists.steps.filter(function (x) { return x.active; }).map(function (x) { return x.name; });
       var pick = function (k) { return uniqSorted(rows.map(function (r) { return r[k]; })); };
+      var u = publicUser(m, m.also_handles);
+      u.actor = m.actor ? { username: m.actor.username, name: m.actor.name, roleLabel: ROLE_LABEL[m.actor.role] || 'Admin' } : null;
       return {
-        user: publicUser(m, m.also_handles), rows: rows, steps: steps,
+        user: u, rows: rows, steps: steps, season: seasonOut(sea), seasons: App.lists.seasons.map(seasonOut),
         factories: App.lists.factories.filter(function (f) { return f.active; }).map(function (f) { return f.name; }),
         approvalRules: approvalRules(),
         options: { merch: myMerchNames(), gender: pick('gender'), origin: pick('origin'), category: pick('category'), subcat: pick('subcat'),
@@ -815,15 +891,16 @@ var Bridge = (function () {
     },
 
     updateStyle: async function (p) { await session(); return updateStyle(p); },
-    addStyle: async function (p) { await session(); return addStyle(p); },
+    addStyle: async function (p) { await session(); if (p && p.season) useSeason(p.season); p = Object.assign({}, p); delete p.season; return addStyle(p); },
     deleteStyle: async function (sr, reason) { await session(); await rpcs('style_delete', { p_id: +sr, p_reason: reason }); return true; },
     getStyleHistory: async function (sr) { await session(); return history('style', sr); },
 
-    getProjects: async function () { await session(); return projectsOut(); },
+    getProjects: async function (code) { await session(); if (code) useSeason(code); return projectsOut(); },
     createProject: async function (p) {
       await session();
       var m = me(), team = p.team ? teamId(p.team) : m.team_id;
       if (!team) fail(adm() ? 'Choose the team.' : 'You are not in a team.');
+      if (p.season) useSeason(p.season);
       await rpcs('project_add', { p_season: App.season, p_team: team, p_number: p.number });
       return { number: String(p.number || '').trim().toUpperCase().replace(/\s+/g, ' '), team: teamName(team), status: adm() ? 'Approved' : 'Pending' };
     },
@@ -858,16 +935,18 @@ var Bridge = (function () {
     },
     withdrawRequest: async function (id) { await session(); await rpcs('request_withdraw', { p_id: +id }); return true; },
 
-    previewBulk: async function (rows) {
+    previewBulk: async function (rows, code) {
       await session();
+      if (code) useSeason(code);
       var res = await rpcs('bulk_import_check', { p_season: App.season, p_rows: rows.map(bulkIn) });
       var out = res.map(function (x) { var src = rows[x.line - 1] || {}; return { line: src._line || x.line, data: src, errors: x.errors || [] }; });
       var okRows = out.filter(function (x) { return !x.errors.length; });
       return { rows: out, total: out.length, ok: okRows.length, bad: out.length - okRows.length,
         qty: okRows.reduce(function (a, x) { return a + (Number(String(x.data.qty || '').replace(/,/g, '')) || 0); }, 0) };
     },
-    submitBulk: async function (rows, reason) {
+    submitBulk: async function (rows, reason, code) {
       await session();
+      if (code) useSeason(code);
       var r = await rpcs('bulk_import_send', { p_season: App.season, p_rows: rows.map(bulkIn), p_reason: defaultReason(reason, 'Bulk import') });
       return r.status === 'added' ? { mode: 'added', count: r.added } : { mode: 'request', count: rows.length, id: r.request };
     },
@@ -892,7 +971,8 @@ var Bridge = (function () {
       }) };
     },
 
-    exportData: async function () { await session(); return exportData(); },
+    exportData: async function (code) { await session(); if (code) useSeason(code); return exportData(); },
+    exportPayments: async function (opt) { await session(); return exportPayments(opt || {}); },
 
     getPayments: async function () { await session(); return getPayments(); },
     savePayment: async function (p) { await session(); return savePayment(p); },
@@ -904,7 +984,7 @@ var Bridge = (function () {
     getPaymentHistory: async function (id) { await session(); return history('payment', pid(id)); },
     previewPayBulk: async function (rows) {
       await session();
-      var r = await rpcs('payment_bulk', { p_season: App.season, p_rows: rows.map(payBulkIn), p_check_only: true, p_reason: null });
+      var r = await rpcs('payment_bulk', { p_season: null, p_rows: rows.map(payBulkIn), p_check_only: true, p_reason: null });
       var out = (r.rows || []).map(function (x) {
         var src = rows[x.line - 1] || {};
         var data = Object.assign({}, src, { skuCount: '' });
@@ -918,7 +998,7 @@ var Bridge = (function () {
     },
     submitPayBulk: async function (rows) {
       await session();
-      var r = await rpcs('payment_bulk', { p_season: App.season, p_rows: rows.map(payBulkIn), p_check_only: false, p_reason: null });
+      var r = await rpcs('payment_bulk', { p_season: null, p_rows: rows.map(payBulkIn), p_check_only: false, p_reason: null });
       if (!r.saved) { var bad = (r.rows || []).filter(function (x) { return !x.ok; })[0]; fail(bad ? 'Line ' + ((rows[bad.line - 1] || {})._line || bad.line) + ': ' + bad.error : 'The upload was not saved.'); }
       var made = chk(await sb.from('payments').select('id').eq('created_by', me().id).order('id', { ascending: false }).limit(rows.length));
       var ids = made.map(function (x) { return x.id; }).sort(function (a, b) { return a - b; });
@@ -954,7 +1034,7 @@ var Bridge = (function () {
         return { key: key, alias: alias, dm: c.kind === 'admin_dm', group: c.kind === 'group', closed: c.kind === 'group' && !c.active, title: s(c.title), sub: sub,
           last: c.last_text ? (c.last_sender && c.last_sender !== m.display_name ? c.last_sender + ': ' : '') + c.last_text : '', lastAt: ms(c.last_at), unread: +c.unread || 0 };
       });
-      var people = a ? App.lists.people.filter(function (p) { return p.active && p.id !== m.id; }).map(function (p) {
+      var people = a ? App.lists.people.filter(function (p) { return p.active && p.role !== 'audit' && p.id !== m.id; }).map(function (p) {
         return { username: 'new:' + p.id, name: p.display_name, role: ROLE_LABEL[p.role], dm: p.role === 'admin' || p.role === 'sub_admin' };
       }) : [];
       return { threads: threads, admin: a, people: people };
@@ -1022,7 +1102,7 @@ var Bridge = (function () {
       var role = ROLE_IN[u.role] || 'merchandiser', a = role === 'admin' || role === 'sub_admin';
       var pr = a ? 'off' : (PAYROLE_IN[u.paymentsRole] || 'off');
       var also = (u.alsoHandles || []).map(function (n) { var p = personNamed(n); return p ? p.id : null; }).filter(Boolean);
-      var body = { username: String(u.username || '').trim().toLowerCase(), display_name: u.name, role: role, team_id: a || role === 'qc' ? null : teamId(u.team),
+      var body = { username: String(u.username || '').trim().toLowerCase(), display_name: u.name, role: role, team_id: a || role === 'qc' || role === 'audit' ? null : teamId(u.team),
         active: !!u.active, styles_access: String(u.stylesAccess || 'off').toLowerCase(), payments_role: pr,
         payments_scope: String(u.paymentsScope || 'own').toLowerCase(), payments_bulk_upload: pr === 'entry', ai_enabled: u.aiHelper !== false, also_handles: also };
       if (u.isNew) {
@@ -1076,7 +1156,8 @@ var Bridge = (function () {
   // background and, when something changed, shows the new copy (onFresh). Any change made here drops the kept lists.
   var CACHED = { getPayments: 1, listRequests: 1, getMessageThreads: 1, listUsers: 1, getLogs: 1, getAiActivity: 1, getProjects: 1 };
   var PURE = { getBootstrap: 1, getStyleHistory: 1, getPaymentHistory: 1, getNotifications: 1, getComments: 1, getBulkBatch: 1,
-    previewBulk: 1, previewPayBulk: 1, previewUserRename: 1, getUnlinkedNames: 1, exportData: 1, askHelper: 1 };   // reads that change nothing
+    previewBulk: 1, previewPayBulk: 1, previewUserRename: 1, getUnlinkedNames: 1, exportData: 1, askHelper: 1,
+    getPublicSeason: 1, getSeasons: 1, exportPayments: 1 };   // reads that change nothing
   var RC = {}, RCgen = 0;
   function prefetch() {   // after start-up, read the other tabs quietly so the first switch is quick too
     var m = me(); if (!m) return;

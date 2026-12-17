@@ -38,12 +38,21 @@
   }
   function store(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
   function recall(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  // Speed: the last data of this browser tab is shown at once, then replaced by fresh data from the server.
+  // It lives only in this tab (sessionStorage) and is wiped on sign out or when the session ends.
+  function cachePut(k, v) { try { sessionStorage.setItem('c:' + k, JSON.stringify(v)); } catch (e) { try { sessionStorage.removeItem('c:' + k); } catch (e2) {} } }
+  function cacheGet(k) { try { var v = sessionStorage.getItem('c:' + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function cacheClear() {
+    try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf('c:') === 0) sessionStorage.removeItem(k); }); } catch (e) {}
+  }
+  function updatingNote(id, on) { var n = $(id); if (n) n.classList.toggle('updating', !!on); }
   var toastTimer;
   function toast(msg, bad) {
     var t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.className = 'hidden'; }, bad ? 7000 : 4500);
   }
   function isAdmin() { return S.boot && S.boot.user.role === 'Admin'; }
+  function acting() { return !!(S.boot && S.boot.user.actor); }
 
   // Supabase: every call goes to bridge.js, which answers in the old server's shapes.
   function api(fn) {
@@ -65,7 +74,7 @@
     });
   }
   function toLogin(msg) {
-    S.token = null; store('tok', null); store('mw', null); if (typeof MW !== 'undefined') MW.log = {}; closeModal();
+    S.token = null; store('tok', null); store('mw', null); store('season', null); S.season = ''; cacheClear(); if (typeof MW !== 'undefined') MW.log = {}; closeModal();
     $('helpFab').classList.add('hidden'); $('helpPanel').classList.add('hidden'); H.history = []; H.built = false; clear($('helpPanel'));
     if (typeof stopNotif === 'function') stopNotif();
     $('loginErr').textContent = msg || ''; $('lp').value = '';
@@ -108,10 +117,28 @@
   // ---------- app ----------
   function loadApp() {
     showView('app');
-    clear($('tbody')); $('tbody').appendChild(el('tr', null, [el('td', { cls: 'loading', colspan: '14', text: 'Loading…' })]));
-    return api('getBootstrap', S.token).then(function (b) {
+    var key = 'boot:' + (S.season || 'current');
+    var cached = cacheGet(key);
+    if (cached) { try { applyBoot(cached, true); } catch (e) { cached = null; } }
+    if (!cached) { clear($('tbody')); $('tbody').appendChild(el('tr', null, [el('td', { cls: 'loading', colspan: '14', text: 'Loading…' })])); }
+    return api('getBootstrap', S.token, S.season || '').then(function (b) {
+      cachePut(key, b); cachePut('boot:' + b.season.code, b);
+      applyBoot(b, false);
+    }).catch(function (err) {
+      updatingNote('asof', false);
+      if (/does not exist/.test(err.message) && S.season) { S.season = ''; store('season', null); return loadApp(); }   // a season that was removed
+      if (!/SESSION|PASSWORD/.test(err.message)) toast(err.message, true);
+    });
+  }
+  function applyBoot(b, fromCache) {
+    {
       S.boot = b; S.rows = b.rows;
+      showSeason(b);
       $('who').textContent = b.user.name + ' · ' + (b.user.roleLabel || b.user.role) + (b.user.team && b.user.team !== 'All' ? ' (' + b.user.team + ')' : '');
+      // Act as: the Admin works as another user; the bar says so and has Stop
+      var ac = b.user.actor; $('actBar').classList.toggle('hidden', !ac); $('btnPwd').classList.toggle('hidden', !!ac);
+      if (ac) { clear($('actText')); $('actText').appendChild(el('span', null, ['You (' + ac.name + ') are acting as ', el('b', { text: b.user.name }),
+        ' · ' + (b.user.roleLabel || b.user.role) + (b.user.team && b.user.team !== 'All' ? ', ' + b.user.team : '') + '. Changes are real and logged under your name. Messages can be read but not sent.'])); }
       document.querySelectorAll('.adminOnly').forEach(function (n) { n.classList.toggle('hidden', !isAdmin()); });
       setStyleCharts(isAdmin() && !!VZ.open.styles); setPayCharts(isAdmin() && !!VZ.open.pay);   // charts start closed until the Admin opens them
       $('fmerchWrap').classList.toggle('hidden', b.user.role === 'Merchandiser' && b.options.merch.length <= 1);
@@ -119,16 +146,20 @@
       var payOn = isAdmin() || b.user.paymentsAccess !== 'Off';
       $('tabs').querySelector('[data-tab=styles]').classList.toggle('hidden', !stylesOn);
       $('tabs').querySelector('[data-tab=payments]').classList.toggle('hidden', !payOn);
-      $('tabs').querySelector('[data-tab=approvals]').classList.toggle('hidden', b.user.role === 'QC');
-      $('btnBulk').classList.toggle('hidden', ['Head', 'Admin'].indexOf(b.user.role) < 0 || !stylesEdit);
-      $('btnAdd').classList.toggle('hidden', !stylesEdit);
+      $('tabs').querySelector('[data-tab=approvals]').classList.toggle('hidden', b.user.role === 'QC' || b.user.role === 'Audit');
+      $('tabs').querySelector('[data-tab=messages]').classList.toggle('hidden', b.user.role === 'Audit');   // Audit: no Messages
+      var seasonShut = b.season && b.season.status === 'Closed' && !isAdmin();
+      $('btnBulk').classList.toggle('hidden', ['Head', 'Admin'].indexOf(b.user.role) < 0 || !stylesEdit || seasonShut);
+      $('btnAdd').classList.toggle('hidden', !stylesEdit || seasonShut);
       if (!stylesOn) setTimeout(function () { $('tabs').querySelector('[data-tab=payments]').click(); }, 0);
-      $('asof').textContent = 'Data as of ' + b.asOf + ' (Pakistan time)';
+      else { var at = $('tabs').querySelector('button.active'); if (at && at.classList.contains('hidden')) setTimeout(function () { $('tabs').querySelector('[data-tab=styles]').click(); }, 0); }
+      $('asof').textContent = fromCache ? 'Showing your last data · updating…' : 'Data as of ' + b.asOf + ' (Pakistan time)';
+      updatingNote('asof', fromCache);
       setBadge(b.pendingForMe);
       $('helpFab').classList.toggle('hidden', !b.helper || !$('helpPanel').classList.contains('hidden'));
-      startNotif();
+      if (!fromCache) startNotif();
       buildFilters(); buildHead(); renderStyles(); setTimeout(fitTable, 50);
-    }).catch(function (err) { if (!/SESSION|PASSWORD/.test(err.message)) toast(err.message, true); });
+    }
   }
 
   function setBadge(n) {
@@ -279,7 +310,8 @@
       });
       frag.appendChild(tr);
     });
-    if (!rows.length) frag.appendChild(el('tr', null, [el('td', { cls: 'loading', colspan: String(cols.length), text: 'No styles match these filters.' })]));
+    if (!rows.length) frag.appendChild(el('tr', null, [el('td', { cls: 'loading', colspan: String(cols.length),
+      text: S.rows.length ? 'No styles match these filters.' : 'No styles in season ' + (S.boot && S.boot.season ? S.boot.season.code : '') + ' yet. Add them with "+ Add style" or "Bulk import".' })]));
     tb.appendChild(frag);
   }
   // Excess / Short = Rec Qty - PO Qty: green when more came, red when less
@@ -429,12 +461,84 @@
   }
   $('btnAdd').addEventListener('click', function () { styleForm('add', null); });
 
+  // ---------- seasons ----------
+  function showSeason(b) {
+    var x = b.season || { code: 'SS-27', name: 'Summer Sale 2027', status: 'Open' };
+    S.season = x.code; store('season', x.code);
+    $('seaCode').textContent = x.code; $('seaName').textContent = x.name + (x.status === 'Closed' ? ' (Closed)' : '');
+    document.title = x.code + ' Style Tracker';
+    var sel = $('seasonSel'); clear(sel);
+    (b.seasons || [x]).forEach(function (o) {
+      sel.appendChild(el('option', { value: o.code, text: o.code + ' · ' + o.name + (o.current ? ' · Current' : '') + (o.status === 'Closed' ? ' · Closed' : '') }));
+    });
+    if (isAdmin()) sel.appendChild(el('option', { value: '__manage', text: 'Manage seasons…' }));
+    sel.value = x.code;
+    var note = $('seasonNote');
+    if (!note) { note = el('div', { id: 'seasonNote', cls: 'note bad closedSeason hidden', 'data-mw': 'info' }); $('t-styles').insertBefore(note, $('t-styles').firstChild); }
+    note.textContent = 'Season ' + x.code + ' (' + x.name + ') is closed. You can view it; only the Admin can change it.' + (isAdmin() ? ' As Admin you can still change it.' : '');
+    note.classList.toggle('hidden', x.status !== 'Closed');
+  }
+  $('seasonSel').addEventListener('change', function () {
+    var v = this.value;
+    if (v === '__manage') { this.value = S.season; seasonsDialog(); return; }
+    if (v === S.season) return;
+    S.season = v; store('season', v);
+    ['fq', 'fteam', 'fstatus', 'flaunch', 'fmerch', 'forigin', 'fkpi'].forEach(function (id) { if ($(id)) $(id).value = ''; });
+    S.filters = { q: '', team: '', status: '', launch: '', merch: '', origin: '', kpi: '' };
+    closeModal();
+    var t = $('tabs').querySelector('[data-tab=styles]'); if (t && !t.classList.contains('hidden')) t.click();
+    loadApp();
+  });
+  function seasonsDialog() {
+    var box = el('div', { cls: 'tablewrap' }, [el('div', { cls: 'loading', text: 'Loading…' })]);
+    var code = el('input', { type: 'text', maxlength: '7', placeholder: 'e.g. WS-27' });
+    var name = el('input', { type: 'text', maxlength: '40', placeholder: 'e.g. Winter Sale 2027' });
+    var err = el('div', { cls: 'error' });
+    var addBtn = el('button', { cls: 'btn', type: 'button', text: 'Add season' });
+    openModal(el('div', null, [
+      el('h2', { text: 'Seasons' }),
+      el('div', { cls: 'sub', text: 'Every style and project belongs to a season. The Current season opens for everyone at sign-in. A Closed season can be viewed by everyone but changed only by the Admin. Payments, users and messages are the same for every season.' }),
+      box, el('h3', { text: 'New season' }),
+      el('div', { cls: 'grid2' }, [field('Season code', code), field('Season name', name)]), err,
+      el('div', { cls: 'actions' }, [el('button', { cls: 'btn secondary', type: 'button', text: 'Close', onclick: function () { closeModal(); loadApp(); } }), addBtn])]), 'wide');
+    function draw(list) {
+      clear(box);
+      box.appendChild(el('table', null, [
+        el('thead', null, [el('tr', null, ['Code', 'Name', 'Styles', 'Status', ''].map(function (h) { return el('th', { text: h }); }))]),
+        el('tbody', null, list.map(function (x) {
+          var nm = el('input', { type: 'text', maxlength: '40', style: 'min-width:220px' }); nm.value = x.name;
+          var acts = [];
+          if (!x.current) acts.push(el('button', { cls: 'btn small secondary', type: 'button', text: 'Make current', disabled: x.status === 'Closed', onclick: function () { save(x, { current: true }); } }));
+          if (!x.current) acts.push(el('button', { cls: 'btn small ' + (x.status === 'Closed' ? 'ok' : 'danger'), type: 'button', text: x.status === 'Closed' ? 'Reopen' : 'Close season',
+            onclick: function () { save(x, { status: x.status === 'Closed' ? 'Open' : 'Closed' }); } }));
+          acts.push(el('button', { cls: 'btn small secondary', type: 'button', text: 'Rename', onclick: function () { save(x, { name: nm.value }); } }));
+          return el('tr', null, [el('td', null, [el('b', { text: x.code })]), el('td', null, [nm]), el('td', { text: String(x.styles == null ? '' : x.styles) }),
+            el('td', null, [el('span', { cls: 'pill ' + (x.status === 'Closed' ? 'PRejected' : 'PApproved'), text: x.status + (x.current ? ' · Current' : '') })]),
+            el('td', null, [el('div', { cls: 'selbar' }, acts)])]);
+        }))]));
+    }
+    function save(x, ch) {
+      err.textContent = '';
+      api('saveSeason', S.token, { code: x.code, name: ch.name != null ? ch.name : x.name, status: ch.status, current: ch.current })
+        .then(function () { toast('Season ' + x.code + ' saved.'); load(); }).catch(function (e) { err.textContent = e.message; });
+    }
+    function load() { api('getSeasons', S.token).then(draw).catch(function (e) { err.textContent = e.message; }); }
+    addBtn.addEventListener('click', function () {
+      err.textContent = ''; addBtn.disabled = true;
+      api('saveSeason', S.token, { code: code.value, name: name.value, isNew: true }).then(function () {
+        toast('Season ' + code.value.toUpperCase() + ' added. Choose "Make current" when it starts.'); code.value = ''; name.value = ''; load();
+      }).catch(function (e) { err.textContent = e.message; }).then(function () { addBtn.disabled = false; });
+    });
+    load();
+  }
+
   function styleForm(mode, r) {
     var b = S.boot, admin = isAdmin(), me = b.user;
     var add = mode === 'add';
     r = r || { style: '', gender: '', origin: '', category: '', subcat: '', qty: '', merch: me.role === 'Merchandiser' ? me.name : '',
       factory: '', status: '', theme: '', launch: '', delivery: '', remarks: '', fabric: '', project: '', recQty: '' };
-    var locked = (!add && r.status === 'Cancel' && !admin) || (!admin && b.user.stylesAccess === 'View');
+    var seasonShut = !admin && b.season && b.season.status === 'Closed';
+    var locked = (!add && r.status === 'Cancel' && !admin) || (!admin && b.user.stylesAccess === 'View') || seasonShut;
     var rules = b.approvalRules;
     // who must approve a change to this field, for this user ('' = saved straight away)
     var approverFor = function (key) {
@@ -493,7 +597,7 @@
       npErr.textContent = ''; var team = teamOfMerch();
       if (admin && !team) { npErr.textContent = 'Choose the merchandiser first, so the project goes to the right team.'; return; }
       npBtn.disabled = true;
-      api('createProject', S.token, { number: npIn.value, team: team }).then(function (res) {
+      api('createProject', S.token, { number: npIn.value, team: team, season: S.boot.season.code }).then(function (res) {
         S.boot.projects.push({ number: res.number, team: res.team, status: res.status, decidedOn: '', pending: [] });
         fillProj(); projSel.value = res.number; npIn.value = ''; npRow.classList.add('hidden'); refreshNotice();
         toast(res.status === 'Approved' ? 'Project ' + res.number + ' added.' : 'Project ' + res.number + ' added. It shows as Pending until the Admin approves it; you can use it now.');
@@ -610,7 +714,8 @@
         ])
     ]);
     var banners = [];
-    if (locked) banners.push(el('div', { cls: 'note bad', text: 'This style is cancelled and locked. Only the Admin can reactivate or edit it.' }));
+    if (seasonShut) banners.push(el('div', { cls: 'note bad', 'data-mw': 'info', text: 'Season ' + b.season.code + ' (' + b.season.name + ') is closed. You can view this style, but only the Admin can change it.' }));
+    else if (locked && r.status === 'Cancel') banners.push(el('div', { cls: 'note bad', 'data-mw': 'info', text: 'This style is cancelled and locked. Only the Admin can reactivate or edit it.' }));
     if (!add && r.pending) banners.push(el('div', { cls: 'note info', text: 'A change on this style is waiting for approval. See the Approvals tab.' }));
 
     var req = function (k) { return add ? ' *' : ''; };
@@ -655,7 +760,7 @@
         reason.focus(); return;
       }
       saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
-      var p = add ? api('addStyle', S.token, Object.assign({ reason: reason.value }, ch))
+      var p = add ? api('addStyle', S.token, Object.assign({ reason: reason.value, season: S.boot.season.code }, ch))
                   : api('updateStyle', S.token, { sr: r.sr, version: r.version, changes: ch, newRemark: newRemark.value, reason: reason.value });
       p.then(function (res) {
         if (add) {
@@ -721,7 +826,7 @@
     openModal(el('div', null, [el('h2', { text: 'Projects' }), info, msg ? el('div', { cls: 'note info', text: msg }) : null, body, form,
       el('div', { cls: 'actions' }, [el('button', { cls: 'btn secondary', type: 'button', text: 'Close', onclick: closeModal })])]), 'wide');
     var count = function (n) { return S.rows.filter(function (r) { return String(r.project || '').toLowerCase() === n.toLowerCase(); }).length; };
-    var reload = function (m) { api('getBootstrap', S.token).then(function (bb) { S.boot = bb; S.rows = bb.rows; setBadge(bb.pendingForMe); renderStyles(); projectsDialog(m); }); };
+    var reload = function (m) { api('getBootstrap', S.token, S.season || '').then(function (bb) { S.boot = bb; S.rows = bb.rows; setBadge(bb.pendingForMe); renderStyles(); projectsDialog(m); }); };
     var showForm = function (title, fields, okText, run) {
       var err = el('div', { cls: 'error' }), btn = el('button', { cls: 'btn small', type: 'button', text: okText });
       clear(form); form.appendChild(el('div', { cls: 'projform' }, [el('b', { text: title })].concat(fields, [err,
@@ -732,12 +837,12 @@
       var num = el('input', { type: 'text', maxlength: '40', placeholder: 'e.g. WV-SS27-P01' });
       var team = selectOf(['Woven', 'Knits'], '');
       showForm('New project', [field('Project Number', num)].concat(admin ? [field('Team', team)] : []), 'Add project', function () {
-        return api('createProject', S.token, { number: num.value, team: team.value }).then(function (res) {
+        return api('createProject', S.token, { number: num.value, team: team.value, season: S.boot.season.code }).then(function (res) {
           reload(res.status === 'Approved' ? 'Project ' + res.number + ' added.' : 'Project ' + res.number + ' added and sent to the Admin for approval.');
         });
       });
     } }) : null;
-    api('getProjects', S.token).then(function (list) {
+    api('getProjects', S.token, S.boot.season.code).then(function (list) {
       S.boot.projects = list; clear(body);
       if (newBtn) body.appendChild(el('div', { style: 'margin:10px 0' }, [newBtn]));
       if (!list.length) { body.appendChild(el('div', { cls: 'loading', text: 'No projects yet.' })); return; }
@@ -798,8 +903,11 @@
   // ---------- approvals ----------
   $('apprFilter').addEventListener('change', renderRequests);
   function loadRequests() {
-    clear($('apprMine')); $('apprMine').appendChild(el('div', { cls: 'loading', text: 'Loading…' }));
+    var cached = cacheGet('req');
+    if (cached) { S.requests = cached; try { renderRequests(); } catch (e) { cached = null; } }
+    if (!cached) { clear($('apprMine')); $('apprMine').appendChild(el('div', { cls: 'loading', text: 'Loading…' })); }
     api('listRequests', S.token).then(function (list) {
+      cachePut('req', list);
       S.requests = list;
       setBadge(list.filter(function (q) { return q.canDecide; }).length);
       renderRequests();
@@ -871,13 +979,14 @@
       .catch(function (e) { toast(e.message, true); });
   }
   function refreshAfterRename() {   // names changed: reload rows and the Merchandiser filter lists
-    api('getBootstrap', S.token).then(function (b) {
+    api('getBootstrap', S.token, S.season || '').then(function (b) {
+      cachePut('boot:' + b.season.code, b);
       S.boot = b; S.rows = b.rows; setBadge(b.pendingForMe);
       S.filters.merch = ''; buildFilters(); renderStyles(); S.pay = null;
     }).catch(function () {});
   }
   function refreshRowsQuietly() {
-    api('getBootstrap', S.token).then(function (b) { S.boot = b; S.rows = b.rows; setBadge(b.pendingForMe); renderStyles(); }).catch(function () {});
+    api('getBootstrap', S.token, S.season || '').then(function (b) { cachePut('boot:' + b.season.code, b); S.boot = b; S.rows = b.rows; setBadge(b.pendingForMe); renderStyles(); }).catch(function () {});
   }
 
   // ---------- bulk import ----------
@@ -963,7 +1072,7 @@
       var rows;
       try { rows = rowsFromText(ta.value); } catch (e) { err.textContent = e.message; return; }
       checkBtn.disabled = true; checkBtn.textContent = 'Checking…';
-      api('previewBulk', S.token, rows).then(function (res) {
+      api('previewBulk', S.token, rows, S.boot.season.code).then(function (res) {
         lastRows = rows; renderBulkPreview(res);
       }).catch(function (e) { err.textContent = e.message; })
         .then(function () { checkBtn.disabled = false; checkBtn.textContent = 'Check rows'; });
@@ -985,7 +1094,7 @@
         e2.textContent = '';
         if (!admin && reason.value.trim().length < S.boot.rules.minReason) { e2.textContent = 'Please write a reason of at least ' + S.boot.rules.minReason + ' characters.'; reason.focus(); return; }
         sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
-        api('submitBulk', S.token, lastRows, reason.value).then(function (r) {
+        api('submitBulk', S.token, lastRows, reason.value, S.boot.season.code).then(function (r) {
           closeModal();
           if (r.mode === 'added') { toast(r.count + ' styles added.'); refreshRowsQuietly(); }
           else { toast(r.count + ' styles sent to the Admin for approval (request ' + r.id + ').'); }
@@ -1110,17 +1219,25 @@
     var ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
     return { v: (ms - Date.UTC(1899, 11, 30)) / 86400000, time: !!(m[4] && (m[4] !== '00' || m[5] !== '00' || m[6] !== '00')) };
   }
-  var COL_STYLE = { text: 4, date: 2, month: 5, money: 6, int: 7 };
+  var COL_STYLE = { text: 4, date: 2, month: 5, money: 6, int: 7, pdate: 10, pmonth: 11 };   // pdate 12-Dec-26, pmonth Dec-26 (Payments)
+  var TOP_STYLE = { text: 13, pdate: 14, pmonth: 15, money: 16, pdt: 17, int: 18 };   // sheets with sh.top (Payments download)
   function sheetXml(sh) {
     var widths = sh.widths ? sh.widths.slice() : sh.header.map(function (h) { return Math.min(Math.max(String(h).length + 2, 10), 50); });
     function cell(v, r, c, isHead) {
       var ref = colName(c) + r;
-      if (isHead) return '<c r="' + ref + '" t="inlineStr" s="1"><is><t>' + xesc(v) + '</t></is></c>';
-      if (v === '' || v == null) return '';
+      if (isHead) return '<c r="' + ref + '" t="inlineStr" s="' + (sh.top ? 19 : 1) + '"><is><t>' + xesc(v) + '</t></is></c>';
+      var ts = sh.top ? (TOP_STYLE[sh.colFmt && sh.colFmt[c]] || 13) : 0;
+      if (v === '' || v == null) return sh.top ? '<c r="' + ref + '" s="' + ts + '"/>' : '';
+      if (sh.top) {   // every cell bordered and top aligned; dates and money keep their format
+        if (typeof v === 'object' && v.d) { var e2 = excelSerial(v.d); if (e2) return '<c r="' + ref + '" s="' + ts + '"><v>' + e2.v + '</v></c>'; v = v.d; }
+        if (typeof v === 'number' && isFinite(v)) return '<c r="' + ref + '" s="' + ts + '"><v>' + v + '</v></c>';
+        return '<c r="' + ref + '" t="inlineStr" s="' + ts + '"><is><t xml:space="preserve">' + xesc(String(v)) + '</t></is></c>';
+      }
       if (typeof v === 'object' && v.h != null) return '<c r="' + ref + '" t="inlineStr" s="8"><is><t xml:space="preserve">' + xesc(v.h) + '</t></is></c>';
       if (typeof v === 'object' && v.d) {
         var ex = excelSerial(v.d);
-        if (ex) { widths[c] = Math.max(widths[c], ex.time ? 18 : 12); return '<c r="' + ref + '" s="' + (ex.time ? 3 : 2) + '"><v>' + ex.v + '</v></c>'; }
+        if (ex) { var st = v.f === 'm' ? 11 : v.f === 's' ? (ex.time ? 12 : 10) : (ex.time ? 3 : 2);
+          widths[c] = Math.max(widths[c], ex.time ? 18 : 12); return '<c r="' + ref + '" s="' + st + '"><v>' + ex.v + '</v></c>'; }
         v = v.d;
       }
       if (typeof v === 'number' && isFinite(v)) return '<c r="' + ref + '"><v>' + v + '</v></c>';
@@ -1143,10 +1260,12 @@
     });
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-      '<sheetViews><sheetView workbookViewId="0"' + (sh.plain ? ' showGridLines="0"' : '') + '>' + (sh.plain ? '' : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>') + '</sheetView></sheetViews>' +
-      '<cols>' + widths.map(function (w, i) { var st = sh.colFmt && COL_STYLE[sh.colFmt[i]]; return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"' + (st ? ' style="' + st + '"' : '') + '/>'; }).join('') + '</cols>' +
+      '<sheetViews><sheetView workbookViewId="0"' + (sh.plain ? ' showGridLines="0"' : '') + '>' + (sh.plain ? '' : sh.freezeCols ? '<pane xSplit="' + sh.freezeCols + '" ySplit="1" topLeftCell="' + colName(sh.freezeCols) + '2" activePane="bottomRight" state="frozen"/>' : '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>') + '</sheetView></sheetViews>' +
+      '<cols>' + widths.map(function (w, i) { var st = sh.colFmt && !sh.top && COL_STYLE[sh.colFmt[i]]; return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"' + (st ? ' style="' + st + '"' : '') + '/>'; }).join('') + '</cols>' +
       '<sheetData>' + rowsXml.join('') + '</sheetData>' +
       (sh.plain || sh.noFilter ? '' : '<autoFilter ref="A1:' + last + Math.max(sh.rows.length + 1, 1) + '"/>') +
+      (sh.merges && sh.merges.length ? '<mergeCells count="' + sh.merges.length + '">' + sh.merges.map(function (m) {
+        return '<mergeCell ref="' + colName(m[1]) + m[0] + ':' + colName(m[1]) + m[2] + '"/>'; }).join('') + '</mergeCells>' : '') +
       (dv.length ? '<dataValidations count="' + dv.length + '">' + dv.join('') + '</dataValidations>' : '') + '</worksheet>';
   }
   function buildXlsx(sheets) {
@@ -1171,12 +1290,13 @@
         names.map(function (n, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join('') +
         '<Relationship Id="rId' + (names.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
       { name: 'xl/styles.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-        '<numFmts count="4"><numFmt numFmtId="164" formatCode="dd\-mmm\-yyyy"/><numFmt numFmtId="165" formatCode="dd\-mmm\-yyyy hh:mm"/><numFmt numFmtId="166" formatCode="mmm\-yyyy"/><numFmt numFmtId="167" formatCode="#,##0.00"/></numFmts>' +
+        '<numFmts count="7"><numFmt numFmtId="164" formatCode="dd\-mmm\-yyyy"/><numFmt numFmtId="165" formatCode="dd\-mmm\-yyyy hh:mm"/><numFmt numFmtId="166" formatCode="mmm\-yyyy"/><numFmt numFmtId="167" formatCode="#,##0.00"/><numFmt numFmtId="168" formatCode="dd\-mmm\-yy"/><numFmt numFmtId="169" formatCode="mmm\-yy"/><numFmt numFmtId="170" formatCode="dd\-mmm\-yy hh:mm"/></numFmts>' +
         '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="12"/><name val="Calibri"/></font></fonts>' +
         '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill></fills>' +
-        '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+        '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' +
+        '<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border></borders>' +
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-        '<cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+        '<cellXfs count="20"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
         '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
         '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
         '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
@@ -1185,7 +1305,18 @@
         '<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
         '<xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
         '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
-        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs>' +
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>' +
+        '<xf numFmtId="168" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+        '<xf numFmtId="169" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+        '<xf numFmtId="170" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+        // 13-19: one-row-per-SKU payments sheet (thin borders, top aligned so merged cells read from the top)
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>' +
+        '<xf numFmtId="168" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>' +
+        '<xf numFmtId="169" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>' +
+        '<xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf>' +
+        '<xf numFmtId="170" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>' +
+        '<xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>' +
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf></cellXfs>' +
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' }
     ];
     sheets.forEach(function (sh, i) { files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', data: sheetXml(sh) }); });
@@ -1226,7 +1357,8 @@
         lst('H', r[4], true, 'a merchandiser of your team'), lst('I', r[5], true, 'an approved factory (ask the Admin to add a new one)'),
         lst('J', r[6], true, 'a process flow status'), lst('K', r[7], false, 'theme'), lst('L', r[8], true, 'a launch month'), lst('O', r[9], false, 'fabric type'),
         { type: 'whole', op: 'greaterThan', sqref: 'G2:G' + rows, formula: '0', error: 'PO Qty must be a whole number above 0.' } ] };
-    var ins = instrSheet([Bridge.seasonCode() + ' Style Tracker — Bulk Import Uploader', '',
+    var sc = S.boot.season.code, scf = sc.replace(/[^A-Za-z0-9]/g, '');
+    var ins = instrSheet([sc + ' Style Tracker — Bulk Import Uploader (styles are added to season ' + sc + ' · ' + S.boot.season.name + ')', '',
       "Who can use it: Team Heads (for their own team) and the Admin. A Head's batch is added only after the Admin approves it.",
       'Lists in this file are as of ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + '. Download a fresh template from the app if names or factories change.', '',
       '#HOW TO FILL',
@@ -1251,8 +1383,8 @@
       '• Factory must be in the approved factory list. For a new factory, ask the Admin to add it first.',
       '• Process flow status cannot be Cancel.',
       '• Maximum 500 rows per batch. Split bigger files.']);
-    saveBlob(buildXlsx([main, ins, L.sheet]), Bridge.seasonTag() + '_Bulk_Import_Template.xlsx');
-    toast('Template downloaded: ' + Bridge.seasonTag() + '_Bulk_Import_Template.xlsx');
+    saveBlob(buildXlsx([main, ins, L.sheet]), scf + '_Bulk_Import_Template.xlsx');
+    toast('Template downloaded: ' + scf + '_Bulk_Import_Template.xlsx');
   }
   function payTemplateMerchs() {
     var d = S.pay || {}, me = S.boot.user, teams = S.boot.merchTeams || {};
@@ -1265,16 +1397,16 @@
     var rowsN = 301, d = S.pay || { rows: [] };
     var L = listsSheet([['Merchandisers', payTemplateMerchs()], ['Suppliers (known)', uniq(d.rows.map(function (r) { return r.supplier; })).sort()],
       ['Banks (known)', uniq(d.rows.map(function (r) { return r.bank; })).sort()]]);
-    var main = { name: 'Payments', header: ['Month *', 'Merchandiser Name *', 'Invoice Date *', 'Invoice # *', 'Supplier Name *', 'Amount *', 'Cheque #', 'Cheque Date', 'Bank Name', 'Debit Amount', 'Reason for Debit Note', 'Remarks'],
-      rows: [], noFilter: true, widths: [12, 22, 14, 14, 26, 16, 14, 14, 14, 14, 30, 30],
-      colFmt: ['month', 'text', 'date', 'text', 'text', 'money', 'text', 'date', 'text', 'money', 'text', 'text'],
+    var main = { name: 'Payments', header: ['Month *', 'Merchandiser Name *', 'Invoice Date *', 'Invoice # *', 'Supplier Name *', 'Amount *', 'Cheque #', 'Cheque Date', 'Bank Name', 'Cheque Received Date', 'Debit Amount', 'Reason for Debit Note', 'Remarks'],
+      rows: [], noFilter: true, widths: [12, 22, 14, 14, 26, 16, 14, 14, 14, 16, 14, 30, 30],
+      colFmt: ['pmonth', 'text', 'pdate', 'text', 'text', 'money', 'text', 'pdate', 'text', 'pdate', 'money', 'text', 'text'],
       validations: [
         { type: 'list', sqref: 'B2:B' + rowsN, formula: L.refs[0], error: 'Choose the merchandiser from the list, exactly as in the tracker.' },
         { type: 'list', sqref: 'E2:E' + rowsN, formula: L.refs[1], strict: false, error: 'This supplier is not in the list yet. Press Yes if it is a new supplier.' },
         { type: 'list', sqref: 'I2:I' + rowsN, formula: L.refs[2], strict: false, error: 'This bank is not in the list yet. Press Yes if it is correct.' },
-        { type: 'date', op: 'greaterThan', sqref: 'A2:A' + rowsN + ' C2:C' + rowsN + ' H2:H' + rowsN, formula: '45292', error: 'Write dates like 07-Sep-2026 and the month like Nov-2026.' },
-        { type: 'decimal', op: 'greaterThanOrEqual', sqref: 'F2:F' + rowsN + ' J2:J' + rowsN, formula: '0', error: 'Amounts must be numbers of 0 or more.' }] };
-    var ins = instrSheet([Bridge.seasonCode() + ' Tracker — Payments uploader template', '',
+        { type: 'date', op: 'greaterThan', sqref: 'A2:A' + rowsN + ' C2:C' + rowsN + ' H2:H' + rowsN + ' J2:J' + rowsN, formula: '45292', error: 'Write dates like 12-Dec-26 and the month like Dec-26.' },
+        { type: 'decimal', op: 'greaterThanOrEqual', sqref: 'F2:F' + rowsN + ' K2:K' + rowsN, formula: '0', error: 'Amounts must be numbers of 0 or more.' }] };
+    var ins = instrSheet(['Style Tracker — Payments uploader template', '',
       'Lists in this file are as of ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + '. Download a fresh template from the app if names change.', '',
       '#How to upload',
       '1. Fill one row per payment on the "Payments" sheet. Columns marked * are required.',
@@ -1284,21 +1416,22 @@
       '5. When every row is ready, press Upload. Each merchandiser is told to add the product and SKUs of their payments; QC sees a payment after that.', '',
       '#Rules',
       'Product and SKUs are not in this template: the merchandiser named in each row adds them in the tracker.',
-      'Dates: write them like 07-Sep-2026. A date such as 9/5/2026 is refused because it could be 9 May or 5 Sep.',
-      'Month: the payment month, e.g. Nov-2026.',
+      'Dates: write them like 12-Dec-26. A date such as 9/5/2026 is refused because it could be 9 May or 5 Sep.',
+      'Month: the payment month, e.g. Dec-26.',
       'Merchandiser Name: exactly as in the tracker (pick from the list).',
       'Invoice #: several invoices in one payment can be written as 076 / 077 / 117.',
       'Partial payment: if an invoice of the same supplier is already entered, the row is accepted but goes to the Admin for approval first. The merchandiser and QC see it after approval.',
       'Exact repeat: same supplier, invoice, amount and cheque as an existing payment is refused.',
       'Cheque: one cheque can cover several rows only for the same supplier, cheque date, bank and month.',
-      'Debit Amount and Reason: optional, the merchandiser-side debit (the merchandiser can also enter it; QC enters its own debit in the tracker).',
+      'Debit Amount and Reason: optional, the merchandiser-side debit (the merchandiser can also enter it; QC gives no debit).',
+      'Cheque Received Date: optional, the day the cheque was received. Changing it later needs Admin approval.',
       'Suppliers and banks in the lists are suggestions; a new name can be typed.']);
-    saveBlob(buildXlsx([main, ins, L.sheet]), Bridge.seasonTag() + '_Payments_Upload_Template.xlsx');
-    toast('Template downloaded: ' + Bridge.seasonTag() + '_Payments_Upload_Template.xlsx');
+    saveBlob(buildXlsx([main, ins, L.sheet]), 'Payments_Upload_Template.xlsx');
+    toast('Template downloaded: Payments_Upload_Template.xlsx');
   }
   $('btnDownload').addEventListener('click', function () {
     var b = $('btnDownload'); b.disabled = true; var label = b.textContent; b.textContent = 'Preparing…';
-    api('exportData', S.token).then(function (res) {
+    api('exportData', S.token, S.boot.season.code).then(function (res) {
       var blob = buildXlsx(res.sheets);
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = res.fileName;
@@ -1312,28 +1445,39 @@
   // ---------- payments ----------
   var PF = { month: 'Month', merch: 'Merchandiser Name', product: 'Product Name / Description', skus: 'SKU / Item Code',
     invDate: 'Invoice Date', invNo: 'Invoice #', supplier: 'Supplier Name', amount: 'Amount', chequeNo: 'Cheque #',
-    chequeDate: 'Cheque Date', bank: 'Bank Name', mDebit: 'Debit Amount', mDebitReason: 'Reason for Debit Note',
+    chequeDate: 'Cheque Date', bank: 'Bank Name', chequeRecv: 'Cheque Received Date', mDebit: 'Debit Amount', mDebitReason: 'Reason for Debit Note',
     qDebit: 'Debit Amount', qDebitReason: 'Reason for Debit Note', dnNo: 'DN No', remarks: 'Remarks' };
   S.pay = null; S.pf = { q: '', month: '', merch: '', status: '' }; S.psort = { key: '', dir: 1 };
   function money(v) { var n = Number(v); return v === '' || v == null || !isFinite(n) ? '' : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-  function monthLabel(m) { if (!/^\d{4}-\d{2}/.test(m || '')) return m || ''; var M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return M[+m.slice(5, 7) - 1] + '-' + m.slice(0, 4); }
+  // Payments show dates as 12-Dec-26 and the month as Dec-26
+  function monthLabel(m) { if (!/^\d{4}-\d{2}/.test(m || '')) return m || ''; var M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return M[+m.slice(5, 7) - 1] + '-' + m.slice(2, 4); }
+  function payDate(s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); if (!m) return s || ''; var M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; return m[3] + '-' + M[+m[2] - 1] + '-' + m[1].slice(2); }
 
   function loadPayments() {
-    clear($('payBody')); $('payBody').appendChild(el('tr', null, [el('td', { cls: 'loading', colspan: '14', text: 'Loading…' })]));
+    var cached = cacheGet('pay');
+    if (cached) { try { showPayments(cached, true); } catch (e) { cached = null; } }
+    if (!cached) { clear($('payBody')); $('payBody').appendChild(el('tr', null, [el('td', { cls: 'loading', colspan: '14', text: 'Loading…' })])); }
     return api('getPayments', S.token).then(function (d) {
+      cachePut('pay', d);
+      showPayments(d, false);
+    }).catch(function (e) { updatingNote('payAsof', false); if (!cached) clear($('payBody')); toast(e.message, true); });
+  }
+  function showPayments(d, fromCache) {
+    {
       S.pay = d;
       $('btnPayNew').classList.toggle('hidden', !d.canCreate);
       $('btnPayBulk').classList.toggle('hidden', !d.canBulk);
-      $('payAsof').textContent = d.side === 'qc' ? 'QC view · Cheque details are not shown' : (d.access === 'View' ? 'View only' : '');
+      $('payAsof').textContent = (fromCache ? 'Showing your last data · updating… ' : '') + (d.side === 'qc' ? 'QC view · Cheque details are not shown' : (d.access === 'View' ? 'View only' : ''));
+      updatingNote('payAsof', fromCache);
       var months = uniq(d.rows.map(function (r) { return r.month; })).sort().reverse();
       fillSelectLab($('pmonth'), 'All months', months, monthLabel);
       fillSelect($('pmerch'), 'All merchandisers', uniq(d.rows.map(function (r) { return r.merch; })).sort());
       $('pmerchWrap').classList.toggle('hidden', d.scope === 'Own' && d.side !== 'admin');
       fillSelect($('pstatus'), 'All statuses', d.side === 'qc' ? ['Pending QC', 'Pending DN', 'Complete'] : d.side === 'merch' ? ['Pending Merchandiser', 'Pending QC', 'Pending DN', 'Complete'] : ['Pending Approval', 'Pending Merchandiser', 'Pending QC', 'Pending DN', 'Complete']);
       renderPayments();
-      if (S.openPay) { var want = S.openPay; S.openPay = null; var pr = d.rows.find(function (x) { return x.id === want; });
+      if (!fromCache && S.openPay) { var want = S.openPay; S.openPay = null; var pr = d.rows.find(function (x) { return x.id === want; });
         if (pr) paymentForm(pr); else toast('Payment ' + want + ' is not in your view any more.', true); }
-    }).catch(function (e) { clear($('payBody')); toast(e.message, true); });
+    }
   }
   function fillSelectLab(sel, allLabel, values, lab) {
     var cur = sel.value; clear(sel);
@@ -1353,6 +1497,34 @@
   });
   $('btnPayNew').addEventListener('click', function () { paymentForm(null); });
   $('btnPayBulk').addEventListener('click', payBulkDialog);
+  // Download Excel: the payments this user can see (QC gets no cheque details)
+  // Download Excel: first choose the current month or a month range
+  $('btnPayXls').addEventListener('click', function () {
+    var now = new Date(), cur = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2);
+    var months = uniq(((S.pay && S.pay.rows) || []).map(function (r) { return r.month; }).filter(Boolean).concat([cur])).sort().reverse();
+    function sel(v) { var x = el('select'); months.forEach(function (m) { var o = el('option', { value: m, text: monthLabel(m) }); if (m === v) o.selected = true; x.appendChild(o); }); return x; }
+    var fromS = sel(months[Math.min(1, months.length - 1)]), toS = sel(months[0]);   // default range: the last two months
+    var rCur = el('input', { type: 'radio', name: 'xm', checked: true }), rRange = el('input', { type: 'radio', name: 'xm' });
+    var rangeBox = el('div', { cls: 'xrange' }, [el('label', null, ['From ', fromS]), el('label', null, ['To ', toS])]);
+    function sync() { fromS.disabled = toS.disabled = !rRange.checked; rangeBox.style.opacity = rRange.checked ? 1 : 0.5; }
+    [rCur, rRange].forEach(function (r) { r.addEventListener('change', sync); });
+    [fromS, toS].forEach(function (x) { x.addEventListener('focus', function () { rRange.checked = true; sync(); }); });
+    sync();
+    var err = el('div', { cls: 'error' }), go = el('button', { cls: 'btn', type: 'button', text: 'Download' });
+    openModal(el('div', null, [el('h2', { text: 'Download Excel' }), el('div', { cls: 'sub', text: 'Which months do you want in the file?' }),
+      el('label', { cls: 'xopt' }, [rCur, ' Current month (' + monthLabel(cur) + ')']),
+      el('label', { cls: 'xopt' }, [rRange, ' Month range']), rangeBox, err,
+      el('div', { cls: 'actions' }, [el('button', { cls: 'btn secondary', type: 'button', text: 'Cancel', onclick: closeModal }), go])]), true);
+    go.addEventListener('click', function () {
+      var opt = rCur.checked ? { from: cur, to: cur } : { from: fromS.value, to: toS.value };
+      if (opt.from > opt.to) { err.textContent = '"From" must be the same as or before "To".'; return; }
+      go.disabled = true; go.textContent = 'Preparing…'; err.textContent = '';
+      api('exportPayments', S.token, opt).then(function (res) {
+        saveBlob(buildXlsx(res.sheets), res.fileName); closeModal();
+        toast('Downloaded ' + fmtN(res.count) + ' payments: ' + res.fileName);
+      }).catch(function (e) { err.textContent = e.message; go.disabled = false; go.textContent = 'Download'; });
+    });
+  });
 
   function payFiltered(skip) {   // skip: a filter to leave out (the status tiles use it for 'status')
     var f = Object.assign({}, S.pf); if (skip) f[skip] = '';
@@ -1370,7 +1542,7 @@
   function payCols() {
     var c = [['month', 'Month'], ['merch', 'Merchandiser'], ['supplier', 'Supplier'], ['invNo', 'Invoice #'],
       ['invDate', 'Invoice Date'], ['amount', 'Amount', 'num']];
-    if (S.pay.side !== 'qc') c.push(['chequeNo', 'Cheque #'], ['chequeDate', 'Cheque Date']);
+    if (S.pay.side !== 'qc') c.push(['chequeNo', 'Cheque #'], ['chequeDate', 'Cheque Date'], ['chequeRecv', 'Cheque Received']);
     c.push(['qc', 'QC'], ['totalDebit', 'Debit', 'num'], ['dnNo', 'DN No'], ['status', 'Status'], ['remarks', 'Remarks'], ['scan', 'Invoice Scan', 'scancol']);   // Supabase: Invoice Scan column
     return c;
   }
@@ -1440,7 +1612,7 @@
           r.pending && v !== 'Pending Approval' ? el('span', { cls: 'flag', title: 'A change is waiting for Admin approval', text: ' ⏳' }) : null]);
         else if (k === 'amount' || k === 'totalDebit') td = el('td', { cls: 'num', text: k === 'totalDebit' && !Number(v) ? '' : money(v) });
         else if (k === 'month') td = el('td', { text: monthLabel(v) });
-        else if (k === 'invDate' || k === 'chequeDate') td = el('td', { text: fmtDate(v) });
+        else if (k === 'invDate' || k === 'chequeDate' || k === 'chequeRecv') td = el('td', { text: payDate(v) });
         else if (k === 'id') td = el('td', null, [v, r.pending ? el('span', { cls: 'flag', title: 'Waiting for Admin approval', text: ' ⏳' }) : null]);
         else if (k === 'invNo') td = el('td', null, [v || '', r.partialWith && r.partialWith.length ? el('span', { cls: 'ptag', title: 'Partial payment: this invoice is also in ' + r.partialWith.join(', '), text: 'Partial' }) : null]);
         else if (k === 'remarks') td = el('td', { cls: 'rmk', title: v || null, text: (v || '').split('\n')[0] });
@@ -1462,7 +1634,7 @@
     // d.editable (from the server) lists the fields this user may fill; Remarks are added as dated lines.
     var d = S.pay, side = d.side, edit = d.access === 'Edit', add = !r, admin = side === 'admin';
     r = r || { id: '', month: new Date().toISOString().slice(0, 7), merch: '', product: '', skus: '',
-      invDate: '', invNo: '', supplier: '', amount: '', chequeNo: '', chequeDate: '', bank: '', mDebit: '', mDebitReason: '',
+      invDate: '', invNo: '', supplier: '', amount: '', chequeNo: '', chequeDate: '', bank: '', chequeRecv: '', mDebit: '', mDebitReason: '',
       qDebit: '', qDebitReason: '', dnNo: '', remarks: '', lines: [], status: 'Pending Merchandiser', totalDebit: 0 };
     var held = !add && r.approval === 'Pending';
     if (held && !admin) edit = false;
@@ -1486,7 +1658,7 @@
     var lab = function (k) { return PF[k] + (add && REQ.indexOf(k) >= 0 ? ' *' : ''); };
     // ---- step 1: payment details (Entry)
     var eFields = [['month', 'month'], ['merch', 'select', d.options.merch], ['supplier', 'text', d.options.supplier], ['invNo', 'text'], ['invDate', 'date'], ['amount', 'text']];
-    if (side !== 'qc') eFields.push(['chequeNo', 'text'], ['chequeDate', 'date'], ['bank', 'text', d.options.bank]);
+    if (side !== 'qc') eFields.push(['chequeNo', 'text'], ['chequeDate', 'date'], ['bank', 'text', d.options.bank], ['chequeRecv', 'date']);
     var secE = el('div', { cls: 'psec' }, [
       el('h3', null, [el('span', { cls: 'dot y' }), '1 · Payment details']),
       el('div', { cls: 'who2', text: 'Filled by the Payments entry user.' + (side === 'entry' && !add ? ' A blank field can be filled now; changing a filled value goes to the Admin for approval.' : '') }),
@@ -1562,20 +1734,20 @@
       fillBtn ? el('div', { cls: 'selbar' }, [fillBtn]) : null,
       r.importNote ? el('div', { cls: 'who2', style: 'margin-top:8px', text: 'Imported QC notes (original file): ' + r.importNote }) : null
     ]);
-    // ---- debit note: one merchandiser-side debit (Entry or merchandiser) and the QC debit
+    // ---- debit note: one debit, by Entry or the merchandiser (QC gives none)
     var mAmt = el('input', { type: 'text', disabled: !ed('mDebit'), placeholder: '0.00' }); mAmt.value = r.mDebit || '';
     var mRsn = el('input', { type: 'text', disabled: !ed('mDebitReason'), placeholder: 'Reason' }); mRsn.value = r.mDebitReason || '';
-    var qAmt = el('input', { type: 'text', disabled: !canQc, placeholder: '0.00' }); qAmt.value = r.qDebit || '';
-    var qRsn = el('input', { type: 'text', disabled: !canQc, placeholder: 'Reason' }); qRsn.value = r.qDebitReason || '';
+    // QC no longer gives a debit (Dec-2026): an old QC debit, if any, still counts in the total
+    var oldQ = Number(r.qDebit) || 0;
     var totalEl = el('div', { cls: 'dntotal' });
-    function updTotal() { var tt = (Number(String(mAmt.value).replace(/,/g, '')) || 0) + (Number(String(qAmt.value).replace(/,/g, '')) || 0); totalEl.textContent = 'Total debit: ' + money(tt) + ' PKR'; }
-    [mAmt, qAmt].forEach(function (x) { x.addEventListener('input', updTotal); }); updTotal();
+    function updTotal() { var tt = (Number(String(mAmt.value).replace(/,/g, '')) || 0) + oldQ; totalEl.textContent = 'Total debit: ' + money(tt) + ' PKR'; }
+    mAmt.addEventListener('input', updTotal); updTotal();
     var secD = el('div', { cls: 'psec' }, [
       el('h3', null, [el('span', { cls: 'dot n' }), 'Debit note']),
-      el('div', { cls: 'who2', text: 'The merchandiser-side debit is entered once, by the Payments entry user or the merchandiser. QC enters its own debit. The total is used for the DN.' }),
+      el('div', { cls: 'who2', text: 'The debit is entered by the Payments entry user or the merchandiser. QC does not give a debit. The total is used for the DN.' }),
       el('table', { cls: 'dbt' }, [el('tbody', null, [
         el('tr', null, [el('td', { cls: 'lbl', text: 'Merchandiser' }), el('td', { style: 'width:170px' }, [mAmt]), el('td', null, [mRsn]), el('td', { cls: 'by', text: r.mDebitBy ? 'by ' + r.mDebitBy : '' })]),
-        add ? null : el('tr', null, [el('td', { cls: 'lbl', text: 'QC' }), el('td', null, [qAmt]), el('td', null, [qRsn]), el('td', { cls: 'by', text: r.qDebitBy ? 'by ' + r.qDebitBy : '' })])
+        oldQ ? el('tr', null, [el('td', { cls: 'lbl', text: 'QC (old)' }), el('td', { text: money(oldQ) }), el('td', { text: r.qDebitReason || '' }), el('td', { cls: 'by', text: r.qDebitBy ? 'by ' + r.qDebitBy : '' })]) : null
       ])]), totalEl,
       !admin && !add && ed('mDebit') && String(r.mDebit || '') !== '' ? el('div', { cls: 'who2', text: 'Changing a filled debit amount or reason goes to the Admin for approval.' }) : null
     ]);
@@ -1613,7 +1785,7 @@
           el('span', null, ['Month ', el('b', { text: monthLabel(r.month) })]),
           el('span', null, ['Merchandiser ', el('b', { text: r.merch })]),
           el('span', null, ['Amount ', el('b', { text: money(r.amount) })]),
-          el('span', null, ['Last updated ', el('b', { text: r.version ? r.version + ' by ' + r.updBy : '—' })])
+          el('span', null, ['Last updated ', el('b', { text: r.updOn ? payDate(r.updOn) + String(r.updOn).slice(10, 16) + ' by ' + r.updBy : '—' /* Supabase: version is a number; updOn is the time */ })])
         ]),
       held ? el('div', { cls: 'note warn', text: 'Partial payment waiting for Admin approval. The merchandiser and QC see it after approval. ' +
         (admin ? 'Approve or reject it in the Approvals tab.' : 'It cannot be changed until then; you can withdraw it in the Approvals tab.') }) : null,
@@ -1645,9 +1817,6 @@
       if (admin && !add) {
         var rv = remHist.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean).join('\n');
         if (rv !== remLines.join('\n')) out.remarks = rv;
-        var qa = String(qAmt.value).replace(/,/g, '').trim();
-        if (qa !== String(r.qDebit || '') && !(qa !== '' && Number(qa) === Number(r.qDebit))) out.qDebit = qa;
-        if (qRsn.value.trim() !== (r.qDebitReason || '')) out.qDebitReason = qRsn.value.trim();
       }
       return out;
     }
@@ -1656,9 +1825,6 @@
         .map(function (q) { return { line: q.l.line, date: q.d.value, result: q.r.value, remark: q.m.value.trim() }; });
       var p = { id: r.id, lines: lines };
       if (side === 'qc') {
-        var qa = String(qAmt.value).replace(/,/g, '').trim();
-        if (qa !== String(r.qDebit || '') && !(qa !== '' && Number(qa) === Number(r.qDebit))) p.qDebit = qa;
-        if (qRsn.value.trim() !== (r.qDebitReason || '')) p.qDebitReason = qRsn.value.trim();
         if (newRem.value.trim()) p.newRemark = newRem.value.trim();
       }
       return p;
@@ -1667,7 +1833,7 @@
       errBox.textContent = '';
       var dc = detailChanges(), qp = canQc && !add ? qcPayload() : null;
       var rem = side !== 'qc' ? newRem.value.trim() : '';
-      var qcHas = qp && (qp.lines.length || 'qDebit' in qp || 'qDebitReason' in qp || 'newRemark' in qp);
+      var qcHas = qp && (qp.lines.length || 'newRemark' in qp);
       if (!Object.keys(dc).length && !qcHas && !rem) { errBox.textContent = 'Nothing has changed.'; return; }
       saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
       var msgs = [];
@@ -1876,7 +2042,8 @@
     MSGS.pins = el('div', { cls: 'mc-pins hidden' });
     MSGS.body = el('div', { cls: 'mc-body' }, [el('div', { cls: 'hp-typing', text: 'Loading…' })]);
     c.appendChild(MSGS.pins); c.appendChild(MSGS.body);
-    if (key === 'ALL' && !MSGS.admin) c.appendChild(el('div', { cls: 'mc-note', text: 'Only the Admin can post announcements. To reply, write to the Admin in your own conversation.' }));
+    if (acting()) c.appendChild(el('div', { cls: 'mc-note', text: 'You are acting as ' + S.boot.user.name + ': you can read this conversation but not send messages. Reading it does not mark it as seen.' }));
+    else if (key === 'ALL' && !MSGS.admin) c.appendChild(el('div', { cls: 'mc-note', text: 'Only the Admin can post announcements. To reply, write to the Admin in your own conversation.' }));
     else {
       var ta = el('textarea', { placeholder: key === 'ALL' ? 'Write an announcement for everyone… Type @ to mention someone, a team or everyone.'
         : isGrp ? 'Write to the group… Type @ to mention someone or everyone.' : 'Write a message…', maxlength: '2000' });
@@ -2118,7 +2285,8 @@
     var post = el('button', { cls: 'btn small', type: 'button', text: 'Post' });
     var mlist = [];
     mentionBox(ta, function () { return mlist; });
-    box.appendChild(list); box.appendChild(el('div', { cls: 'cmt-add' }, [ta, post]));
+    box.appendChild(list);
+    if (S.boot.user.role !== 'Audit') box.appendChild(el('div', { cls: 'cmt-add' }, [ta, post]));   // Audit reads comments only
     function load() {
       api('getComments', S.token, kind, ref).then(function (d) {
         clear(list); mlist = d.mentionables || [];
@@ -2407,7 +2575,8 @@
   }
   function mwNote(node) {
     if (!S.token || !S.boot || !S.boot.helper) return;
-    if (node.closest('#helpPanel, #v-login, #v-pwd')) return;
+    if (node.closest('#helpPanel, #v-login, #v-pwd, [data-mw="info"]')) return;   // info banners (e.g. season closed) are not mistakes
+    if (!visible(node)) return;                                                   // hidden text is not an error the user saw
     var t = txt(node); if (!t || MW_SKIP.test(t)) return;
     var now = Date.now(), prev = MW.last.get(node);
     if (prev && prev.t === t && now - prev.at < 250) return;      // same write, counted already
@@ -2415,6 +2584,7 @@
     MW.buf.push(t);
     clearTimeout(MW.timer); MW.timer = setTimeout(mwFlush, 350); // one event per burst (e.g. many red rows)
   }
+  function mwReset() { MW.log = {}; MW.buf = []; clearTimeout(MW.timer); store('mw', '{}'); }   // a new person on the screen starts from 0
   function mwFlush() {
     if (!MW.buf.length) return;
     var texts = MW.buf.filter(function (x, i, a) { return a.indexOf(x) === i; }); MW.buf = [];
@@ -2456,6 +2626,7 @@
     'invoice #': 'invNo', 'invoice no': 'invNo', 'invoice no.': 'invNo', 'invoice number': 'invNo',
     'supplier name': 'supplier', 'supplier': 'supplier', 'amount': 'amount', 'cheque #': 'chequeNo', 'cheque no': 'chequeNo',
     'cheque no.': 'chequeNo', 'cheque date': 'chequeDate', 'bank name': 'bank', 'bank': 'bank',
+    'cheque received date': 'chequeRecv', 'cheque received': 'chequeRecv',
     'debit amount': 'mDebit', 'reason for debit note': 'mDebitReason', 'debit reason': 'mDebitReason', 'remarks': 'remarks' };
   var PAY_BULK_REQ = ['month', 'merch', 'invDate', 'invNo', 'supplier', 'amount'];
   function payRowsFromText(text) {
@@ -2512,7 +2683,7 @@
         var tds = cols.map(function (c) {
           var v = c[0] === 'line' ? r.line : r.data[c[0]];
           if (c[0] === 'month') v = monthLabel(v);
-          if (c[0] === 'invDate') v = fmtDate(v);
+          if (c[0] === 'invDate') v = payDate(v);
           if (c[0] === 'amount') v = money(v);
           var td = el('td', { cls: c[2] || null, text: v == null ? '' : String(v) });
           if (c[0] === 'skuCount') td.title = String(r.data.skus || '').split('\n').join(', ');
@@ -2618,8 +2789,11 @@
         S.boot.user.sub && u.role === 'Admin' ? el('td', { cls: 'muted', text: 'Only the Admin can change this account' }) : el('td', null, [
           el('button', { cls: 'btn secondary small', type: 'button', text: 'Edit', onclick: function () { userForm(u); } }), ' ',
           el('button', { cls: 'btn secondary small', type: 'button', text: 'Reset password', onclick: function () { resetPwd(u); } }),
-          u.role !== 'Admin' && u.active ? ' ' : null,
-          u.role !== 'Admin' && u.active ? el('button', { cls: 'btn secondary small', type: 'button', text: 'Resend welcome note', title: 'Replace their pinned welcome note with one showing their current rights',
+          u.active && u.username !== S.boot.user.username && !(S.boot.user.sub && u.role === 'Admin') ? ' ' : null,
+          u.active && u.username !== S.boot.user.username && !(S.boot.user.sub && u.role === 'Admin') ? el('button', { cls: 'btn secondary small', type: 'button', text: 'Act as',
+            title: 'Use the app exactly as ' + u.name + ' sees it, without their password', onclick: function () { actAs(u); } }) : null,
+          u.role !== 'Admin' && u.role !== 'Audit' && u.active ? ' ' : null,
+          u.role !== 'Admin' && u.role !== 'Audit' && u.active ? el('button', { cls: 'btn secondary small', type: 'button', text: 'Resend welcome note', title: 'Replace their pinned welcome note with one showing their current rights',
             onclick: function () { resendWelcome(u); } }) : null
         ])
       ]));
@@ -2651,7 +2825,8 @@
     });
     var adm = function (r) { return r === 'Admin' || r === 'Sub Admin'; };
     // only the Admin gives Admin or Sub Admin roles; a Sub Admin = Admin rights except changing Admin and Sub Admin accounts
-    var role = selectOf(S.boot.user.sub ? ['Merchandiser', 'Head', 'QC'] : ['Merchandiser', 'Head', 'QC', 'Sub Admin', 'Admin'], u.roleLabel || u.role);
+    var role = selectOf(S.boot.user.sub ? ['Merchandiser', 'Head', 'QC'] : ['Merchandiser', 'Head', 'QC', 'Audit', 'Sub Admin', 'Admin'], u.roleLabel || u.role);
+    var auditNote = el('div', { cls: 'note info hidden', text: 'Audit: read-only, Payments tab only. Sees only Complete payments (every merchandiser and month, cheque details included) and can download them in Excel. No Styles, Approvals, Messages or AI Assistant, and cannot change anything.' });
     var subNote = el('div', { cls: 'note info hidden', text: 'Sub Admin has every Admin right, except that a Sub Admin cannot change, reset or deactivate an Admin or Sub Admin account, and cannot give anyone an Admin or Sub Admin role.' });
     var sAcc = selectOf(['Off', 'View', 'Edit'], u.stylesAccess || (u.role === 'QC' ? 'Off' : 'Edit'));
     // Payments role: Entry enters payments (and bulk upload) -> Merchandiser adds product and SKUs -> QC inspects; View only reads
@@ -2676,11 +2851,12 @@
       pScope.disabled = adm(r) || ['View', 'Merchandiser'].indexOf(pr) < 0;
       if (['Entry', 'QC'].indexOf(pr) >= 0 || adm(r)) pScope.value = 'All';
       subNote.classList.toggle('hidden', r !== 'Sub Admin');
+      auditNote.classList.toggle('hidden', r !== 'Audit'); accWrap.classList.toggle('hidden', r === 'Audit');
       pRoleNote.textContent = adm(r) ? '' : {
         Off: 'Payments tab hidden.', View: 'Can open and read payments, but not change them.',
         Entry: 'Enters payments (month, merchandiser, supplier, invoice, amount, cheque, bank, debit) and uploads them in bulk. Sees all payments.',
         Merchandiser: 'Adds the product, SKUs and debit to payments entered with their name; then QC sees them. Usually "Own".',
-        QC: 'Inspects every SKU after the merchandiser has saved them, and enters the QC debit. Sees all payments.' }[pr] || '';
+        QC: 'Inspects every SKU after the merchandiser has saved them (date, Pass/Fail, remark). Gives no debit. Sees all payments.' }[pr] || '';
       if (r === 'QC') sAcc.value = 'Off';
       if (adm(r)) { sAcc.value = 'Edit'; pScope.value = 'All'; }
     }
@@ -2702,14 +2878,14 @@
     }
     var err = el('div', { cls: 'error' });
     var btn = el('button', { cls: 'btn', type: 'button', text: isNew ? 'Create user' : 'Save' });
-    role.addEventListener('change', function () { team.disabled = adm(role.value) || role.value === 'QC'; syncAlso(); syncAcc(); });
+    role.addEventListener('change', function () { team.disabled = adm(role.value) || role.value === 'QC' || role.value === 'Audit'; syncAlso(); syncAcc(); });
     team.addEventListener('change', syncAlso);
-    team.disabled = adm(role.value) || role.value === 'QC';
+    team.disabled = adm(role.value) || role.value === 'QC' || role.value === 'Audit';
     syncAlso(); syncAcc();
     openModal(el('div', null, [
       el('h2', { text: isNew ? 'Add user' : 'Edit ' + u.username }),
       el('div', { cls: 'sub', text: 'Display Name links the user to their styles and payments (the Merchandiser column).' }),
-      field('Username', un), field('Display Name', nm), renameNote, field('Role', role), subNote, field('Team', team), alsoWrap,
+      field('Username', un), field('Display Name', nm), renameNote, field('Role', role), subNote, auditNote, field('Team', team), alsoWrap,
       el('div', { cls: 'note info', text: 'Styles tab: Off = hidden, View = can see but not change, Edit = can work. Payments role: Entry enters payments → the Merchandiser adds product and SKUs → QC inspects; View only reads. "Whose entries" (View and Merchandiser): Own = payments with their name, Team = whole team, All = everyone.' }),
       accWrap,
       el('label', { cls: 'checkline' }, [act, 'Active (can sign in)']), err,
@@ -2728,6 +2904,18 @@
         }).catch(function (e) { err.textContent = e.message; btn.disabled = false; });
     });
   }
+  function actAs(u) {
+    confirmBox('Act as ' + u.name + '?', 'The app will show exactly what ' + u.name + ' (' + (u.roleLabel || u.role) + ') sees, and you can do their work. ' +
+      'Everything you do is real and the log shows "' + S.boot.user.name + ' (as ' + u.name + ')". You can read their messages but not send any, ' +
+      'and their messages stay unread for them. Press "Stop acting" in the yellow bar to come back.', 'Act as ' + u.name, function () {
+      return api('startActAs', S.token, u.username).then(function () { cacheClear(); mwReset(); S.openPay = null; loadApp(); toast('You are now acting as ' + u.name + '.'); });
+    });
+  }
+  $('btnActStop').addEventListener('click', function () {
+    var b = $('btnActStop'); b.disabled = true;
+    api('stopActAs', S.token).then(function () { cacheClear(); mwReset(); loadApp(); toast('Back to your own account.'); })
+      .catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
+  });
   function resendWelcome(u) {
     confirmBox('Resend the welcome note to ' + u.name + '?', 'Their pinned welcome note in Messages is replaced by a new one written from their current rights, and they get a notification.', 'Resend', function () {
       return api('resendWelcome', S.token, u.username).then(function () { toast('Welcome note sent to ' + u.name + '.'); });
@@ -2976,7 +3164,7 @@
     grid.appendChild(card('Payments by month', 'Amount = net + debit, in PKR', el('div', null, [legend(PK), vbars(months.map(function (mo) {
       var list = mb.filter(function (r) { return r.month === mo; });
       var amt = list.reduce(function (s, r) { return s + num(r.amount); }, 0), deb = list.reduce(function (s, r) { return s + num(r.totalDebit); }, 0);
-      return { label: monthLabel(mo).replace(/-20(\d\d)$/, " '$1"), title: monthLabel(mo), vals: { net: amt - deb, deb: deb },
+      return { label: monthLabel(mo).replace(/-(\d\d)$/, " '$1"), title: monthLabel(mo), vals: { net: amt - deb, deb: deb },
         extra: [[null, 'Amount', fmtK(amt)], [null, 'Debit %', amt ? (100 * deb / amt).toFixed(1) + '%' : '—'], [null, 'Payments', fmtN(list.length)]],
         sel: S.pf.month === mo, onclick: function () { pickFilter('pmonth', mo); } };
     }), PK, fmtK)])));
@@ -3135,6 +3323,10 @@
   $('aiReload').addEventListener('click', loadAiAct);
 
   // ---------- start ----------
+  S.season = recall('season') || '';
+  api('getPublicSeason').then(function (cs) {   // the sign-in page shows the Current season
+    if (cs && cs.code) { $('loginTitle').textContent = cs.code + ' Style Tracker'; if (!S.boot) document.title = cs.code + ' Style Tracker'; }
+  }).catch(function () {});
   // Supabase: the sign-in is kept by Supabase in this browser
   Bridge.onSignedOut = function (msg) { toLogin(msg); };
   // Supabase: a tab shows its last data at once; when the fresh copy differs, show that too (not while a dialog is open)

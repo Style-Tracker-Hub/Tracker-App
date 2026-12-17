@@ -1,55 +1,20 @@
-// Style Tracker: the Admin's Settings tab (seasons, process steps, approval rules, factories).
+// Style Tracker: the Admin's Settings tab (process steps, approval rules, factories, backup).
+// Seasons are managed from the season box at the top (Manage seasons…).
 // The old tracker kept these in the Sheet; on Supabase the Admin changes them here.
 'use strict';
-
-function fillSeasonSelect() {
-  var sel = $('seasonSel'); if (!sel) return;
-  clear(sel);
-  App.lists.seasons.forEach(function (x) { sel.appendChild(h('option', { value: x.id, text: x.code + (x.status === 'closed' ? ' (closed)' : ''), selected: x.id === App.season })); });
-}
 
 // ---------- Settings ----------
 var Settings = {
   async show(box) {
     clear(box);
     try { await loadLists(); } catch (e) { toast(errText(e), true); }
-    add(box, h('div', { class: 'setgrid' }, this.seasons(), this.steps(), this.rules(), this.factories(), this.backup(), this.info()));
+    add(box, h('div', { class: 'setgrid' }, this.steps(), this.rules(), this.factories(), this.backup(), this.info()));
   },
   seasonChanged() {},
   refresh() { this.show($('t-settings')); },
   again() { var self = this; return function () { self.refresh(); }; },
 
   card(title, sub, body) { return h('div', { class: 'card' }, h('h3', { text: title }), sub ? h('div', { class: 'muted', text: sub }) : null, body); },
-
-  seasons() {
-    var self = this;
-    var t = h('table', null, h('thead', null, h('tr', null, ['Code', 'Name', 'Starts', 'Ends', 'Status', 'Default', ''].map(function (x) { return h('th', { text: x }); }))),
-      h('tbody', null, App.lists.seasons.map(function (s) {
-        return h('tr', null, h('td', { text: s.code }), h('td', { text: s.name }), h('td', { text: fmtDate(s.starts_on) }), h('td', { text: fmtDate(s.ends_on) }),
-          h('td', null, pill(words(s.status), s.status === 'open' ? 'Completed' : 'Cancelled')), h('td', { text: s.is_default ? 'Yes' : '' }),
-          h('td', null, h('button', { class: 'btn small secondary', type: 'button', text: 'Edit', onclick: function () { self.editSeason(s); } })));
-      })));
-    return this.card('Seasons', 'A closed season can be read but only the Admin can change it. The default season opens first.', h('div', null, h('div', { class: 'tablewrap' }, t),
-      h('div', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', text: 'Add season', onclick: function () { self.editSeason(null); } }))));
-  },
-  editSeason(s) {
-    var self = this; s = s || { status: 'open' };
-    var I = { code: h('input', { type: 'text', value: s.code || '', placeholder: 'SS-27' }), name: h('input', { type: 'text', value: s.name || '', placeholder: 'Summer Sale 2027' }),
-      starts_on: h('input', { type: 'date', value: s.starts_on || '' }), ends_on: h('input', { type: 'date', value: s.ends_on || '' }),
-      status: h('select', null, options([{ v: 'open', t: 'Open' }, { v: 'closed', t: 'Closed' }], s.status)), is_default: h('input', { type: 'checkbox', checked: !!s.is_default }) };
-    var err = h('div', { class: 'error' });
-    var ov = openModal(s.id ? 'Season ' + s.code : 'Add season', '', h('div', null, h('div', { class: 'grid2' },
-      h('div', null, h('label', { text: 'Code' }), I.code), h('div', null, h('label', { text: 'Name' }), I.name),
-      h('div', null, h('label', { text: 'Starts' }), I.starts_on), h('div', null, h('label', { text: 'Ends' }), I.ends_on),
-      h('div', null, h('label', { text: 'Status' }), I.status), h('div', null, h('label', { class: 'checkline' }, I.is_default, 'Default season'))), err,
-      h('div', { class: 'actions' }, h('button', { class: 'btn secondary', type: 'button', text: 'Cancel', onclick: function () { ov.close(); } }),
-        h('button', { class: 'btn', type: 'button', text: 'Save', onclick: async function () {
-          try {
-            await rpc('season_save', { p: { id: s.id || null, code: I.code.value, name: I.name.value, starts_on: I.starts_on.value, ends_on: I.ends_on.value, status: I.status.value, is_default: I.is_default.checked } });
-            ov.close(); toast('Season saved.'); await loadLists(); fillSeasonSelect(); self.refresh();
-          } catch (e) { err.textContent = errText(e); }
-        } }))), { size: 'narrow' });
-  },
 
   steps() {
     var self = this;

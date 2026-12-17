@@ -1,7 +1,5 @@
 /* Additions to the old app's look (style.css is the Apps Script version, unchanged).
    Only for the two new parts: the season picker and the Admin's Settings tab. */
-.seasonpick { display: flex; align-items: center; gap: 8px; margin: 0; }
-.seasonpick select { width: auto; padding: 6px 8px; }
 .setgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 18px; align-items: start; }
 .setgrid .card { height: auto; overflow-x: auto; }
 .setgrid select { min-width: 190px; }
@@ -10,7 +8,7 @@
 .setgrid .inline .btn { flex: 0 0 auto; }
 .setgrid .muted, .modal .muted { color: var(--muted); }
 .setgrid input.small { width: 80px; }
-@media (max-width: 760px) { .seasonpick { order: 5; } .setgrid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .setgrid { grid-template-columns: 1fr; } }
 /* Invoice scans on a payment (Google Drive links) */
 .invlist { margin: 6px 0; }
 .invrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line); }
